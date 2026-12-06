@@ -4,19 +4,16 @@ import json
 import os
 import re
 import sqlite3
-import sys
 import tempfile
 import time
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing, contextmanager, nullcontext
 from email.utils import parsedate_to_datetime
-from html import escape
 from http.client import HTTPException, IncompleteRead
 from io import BytesIO, RawIOBase
 from pathlib import Path
 from socket import EAI_AGAIN
-from textwrap import wrap
 from threading import Event, RLock, Thread
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urljoin, urlsplit
@@ -26,14 +23,8 @@ import h5py
 import numpy as np
 from filelock import FileLock
 from dotenv import dotenv_values
-from tqdm import tqdm
 
-_notebook_display = None
-if "ipykernel.zmqshell" in sys.modules:
-    from IPython import get_ipython
-    if getattr(get_ipython(), "kernel", None) is not None:
-        from IPython.display import display as _notebook_display
-
+from ._progress import open_progress, progress_visible, validate_progress
 from .illustris_python.groupcat import gcPath, offsetPath, loadSingle
 from .illustris_python.sublink import loadTree, treePath
 from .illustris_python.snapshot import getSnapOffsets, snapPath
@@ -114,105 +105,6 @@ class _IncompleteTransfer(HTTPException):
     """The response body ended before the declared byte count."""
 
 
-class _NotebookProgressBar(tqdm):
-    """Update one self-contained SVG per operation, including its final frame."""
-
-    def __init__(self, *, started=None, **options):
-        super().__init__(gui=True, disable=False, mininterval=0.2, **options)
-        now = time.monotonic()
-        self._started = now if started is None else started
-        self._last_display = self._started
-        self._closed = Event()
-        # VS Code may still be clearing a previous run's outputs. Register the
-        # display ID on the first throttled refresh, or publish the final image
-        # directly if the operation finishes before then.
-        self._handle = None
-        # Particle reads already refresh their bar while waiting or assembling rows.
-        if started is None:
-            Thread(target=self._refresh_waiting, daemon=True).start()
-
-    def _frame(self, now, status=""):
-        elapsed = now - self._started
-        rate = ""
-        if self.unit == "B":
-            total = self.format_sizeof(self.total, suffix="B") if self.total is not None else "?"
-            amount = f"{self.format_sizeof(self.n, suffix='B')}/{total}"
-            if self.n and elapsed > 0:
-                rate = self.format_sizeof(self.n / elapsed, suffix="B/s")
-        else:
-            amount = f"{self.n}/{self.total} {self.unit}"
-
-        phase = status or self.postfix or ("Reading" if self.n else "Waiting")
-        color = {"Complete": "#237a43", "Interrupted": "#a35411", "Failed": "#b42318"}.get(
-            phase.split()[0], "#2474ac")
-        track_width = 136
-        percent = ""
-        fraction = None
-        if self.total:
-            fraction = min(1., self.n / self.total)
-            percent = f"{min(100, int(100 * self.n // self.total))}%"
-        elif self.total == 0 or status == "Complete":
-            fraction = float(status == "Complete")
-            if self.total == 0:
-                percent = f"{fraction:.0%}"
-        if fraction is not None:
-            fill = f'<rect x="10" y="10" width="{track_width * fraction:.2f}" height="10" rx="5" fill="{color}"/>'
-        else:
-            # A dotted track denotes an unknown total, also in a saved frame.
-            fill = (f'<line x1="15" x2="{10 + track_width - 5}" y1="15" y2="15" stroke="{color}" '
-                    'stroke-width="3" stroke-linecap="round" stroke-dasharray="1 8"/>')
-
-        metrics = " · ".join(filter(None, (percent, phase, amount, f"{elapsed:.2f} s", rate)))
-        label = f"{metrics} · {self.desc}"
-        lines = [(156, line) for line in wrap(metrics, width=66)]
-        lines.extend((10, line) for line in wrap(self.desc, width=86))
-        height = 12 + 16 * len(lines)
-        labels = "".join(f'<text x="{x}" y="{19 + 16 * i}">{escape(line)}</text>'
-                         for i, (x, line) in enumerate(lines))
-        svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="660" height="{height}" '
-               f'viewBox="0 0 660 {height}" role="img" aria-label="{escape(label)}"><title>{escape(label)}</title>'
-               f'<rect width="660" height="{height}" rx="5" fill="#f8fafc"/>'
-               f'<rect x="10" y="10" width="{track_width}" height="10" rx="5" fill="#dbe1e7"/>{fill}'
-               f'<g font-family="monospace" font-size="12" fill="#1f2937">{labels}</g></svg>')
-        # GitHub's notebook converter preserves Unicode in inline HTML SVG.
-        # Both renderers receive the exact same image in one display output.
-        return {"image/svg+xml": svg, "text/html": svg, "text/plain": label}
-
-    def _publish(self, now, status=""):
-        frame = self._frame(now, status)
-        if self._handle is None:
-            self._handle = _notebook_display(frame, raw=True, display_id=True)
-        else:
-            self._handle.update(frame, raw=True)
-
-    def display(self, msg=None, pos=None):
-        now = time.monotonic()
-        if not self._closed.is_set() and now - self._last_display >= self.mininterval:
-            self._last_display = now
-            self._publish(now)
-
-    def _refresh_waiting(self):
-        interval = self.mininterval
-        while not self._closed.wait(interval):
-            self.refresh()
-            interval = 1.0
-
-    def __exit__(self, exc_type, exc, traceback):
-        status = "Complete"
-        if exc is not None:
-            status = "Interrupted" if isinstance(exc, KeyboardInterrupt) else "Failed"
-            if self.postfix and self.postfix != status:
-                status += f" ({self.postfix})"
-        try:
-            # Synchronize with tqdm.refresh so a background tick cannot overwrite
-            # the final frame. Always publish it, even immediately after an update.
-            with self.get_lock():
-                self._closed.set()
-                self._publish(time.monotonic(), status)
-        finally:
-            super().__exit__(exc_type, exc, traceback)
-
-
 class _ParticleProgress:
     """Track all wire bytes for one particle selection."""
 
@@ -254,9 +146,7 @@ class _ParticleProgress:
                 # known transfer size, complete() marks the whole operation.
                 self.bar.total = None
                 self.bar.set_postfix_str(stage)
-            if self._monitor is None and (
-                self.source.progress is True or _notebook_display is not None or sys.stderr.isatty()
-            ):
+            if self._monitor is None and progress_visible(self.source.progress):
                 self._monitor = Thread(target=self._refresh_slow, daemon=True)
                 self._monitor.start()
 
@@ -321,8 +211,6 @@ class _ParticleProgress:
     def _close(self, exc_type, exc, traceback):
         with self._lock:
             self._closed.set()
-            if exc is not None and self.bar is not None:
-                self.bar.set_postfix_str("Interrupted" if exc_type is KeyboardInterrupt else "Failed")
             self._bars.__exit__(exc_type, exc, traceback)
 
 
@@ -731,8 +619,7 @@ class ApiSource:
         last = 135 if self.original_illustris else 99
         if not isinstance(snap, (int, np.integer)) or not 0 <= snap <= last:
             raise ValueError(f"Expected a {run} snapshot number from 0 to {last}")
-        if progress not in ("auto", True, False):
-            raise ValueError("progress must be 'auto', True or False")
+        validate_progress(progress)
         self.run, self.snap = run, int(snap)
         self.url = f"https://www.tng-project.org/api/{run}/snapshots/{snap}/"
         self.root = Path(cache_dir).expanduser() / run / f"snap_{snap:03d}"
@@ -1843,10 +1730,7 @@ class ApiSource:
         return self._catalog_array(field, value, with_units=True)
 
     def _progress(self, description, *, started=None, **options):
-        if _notebook_display is not None and self.progress is not False:
-            return _NotebookProgressBar(desc=description, started=started, **options)
-        disable = None if self.progress == "auto" else not self.progress
-        return tqdm(desc=description, disable=disable, **options)
+        return open_progress(self.progress, desc=description, started=started, **options)
 
     def _stream(self, endpoint, resource, path, *, progress=None):
         if progress is not None:
