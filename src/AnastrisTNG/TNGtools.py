@@ -13,7 +13,7 @@ import math
 
 import numpy as np
 import h5py
-from tqdm import tqdm
+from ._progress import open_progress, validate_progress
 from pynbody import units, filt
 from pynbody.array import SimArray
 from pynbody.analysis.profile import Profile 
@@ -942,6 +942,7 @@ class IDFinder:
         stop_when_found: int = 0,
         NP: int = 1,
         max_rows_per_chunk: Optional[int] = 10_000_000,
+        progress="auto",
     ) -> Dict[str, np.ndarray]:
         """
         Search snapshot chunk files for rows whose *id_field* value is in *findID*.
@@ -967,6 +968,9 @@ class IDFinder:
             Number of worker processes. ``NP <= 1`` runs sequentially.
         max_rows_per_chunk : int or None, optional
             Maximum number of rows to read per chunk.
+
+        progress : {"auto", True, False}, optional
+            Show progress in notebooks and terminals automatically, force output, or suppress it.
 
         Returns
         -------
@@ -1009,6 +1013,7 @@ class IDFinder:
         - Multiprocessing scans chunk ranges in parallel.
         - stop_early / stop_when_found are only honored in sequential mode
         """
+        validate_progress(progress)
         # --- sequential path ---
         # Resolve the effective early-stop count:
         #   stop_when_found > 0  -> use it directly (advanced override)
@@ -1050,13 +1055,14 @@ class IDFinder:
                 max_rows_per_chunk=max_rows_per_chunk,
                 tasks=tasks,
                 total_rows=total_rows,
+                progress=progress,
             )
 
         tasks = self._flatten_task_groups(task_groups)
         chunks: Dict[str, List[np.ndarray]] = {field: [] for field in return_fields}
         total_matched = 0
 
-        with tqdm(total=total_rows) as pbar:
+        with open_progress(progress, f"Scanning {id_field}", total=total_rows, unit="rows") as pbar:
             for file_path, start, end, _, _ in tasks:
                 result_local, scanned_rows = IDFinder._worker_range_impl(
                     file_path=file_path,
@@ -1074,9 +1080,13 @@ class IDFinder:
                 if len(result_local[id_field]):
                     total_matched += len(result_local[id_field])
 
+                reached = stop_target and total_matched >= stop_target
+                detail = f"{total_matched} matches"
+                if reached:
+                    detail += " (target reached)"
+                pbar.set_postfix_str(detail, refresh=False)
                 pbar.update(scanned_rows)
-
-                if stop_target and total_matched >= stop_target:
+                if reached:
                     break
 
         return self._merge_chunks(chunks, return_fields)
@@ -1089,6 +1099,7 @@ class IDFinder:
         *,
         NP: int,
         max_rows_per_chunk: Optional[int],
+        progress="auto",
         tasks: Optional[List[Task]] = None,
         total_rows: Optional[int] = None,
     ) -> Dict[str, np.ndarray]:
@@ -1126,11 +1137,14 @@ class IDFinder:
             initializer=_idfinder_init_worker,
             initargs=(findID,),
         ) as pool:
-            with tqdm(total=total_rows) as pbar:
+            total_matched = 0
+            with open_progress(progress, f"Scanning {id_field}", total=total_rows, unit="rows") as pbar:
                 for result_local, scanned_rows in pool.imap_unordered(_idfinder_worker_range, tasks):
                     for field in return_fields:
                         if len(result_local[field]):
                             chunks[field].append(result_local[field])
+                    total_matched += len(result_local[id_field])
+                    pbar.set_postfix_str(f"{total_matched} matches", refresh=False)
                     pbar.update(scanned_rows)
 
         return self._merge_chunks(chunks, return_fields)
@@ -1145,6 +1159,7 @@ class IDFinder:
         istracerid: bool = False,
         NP: int = 1,
         max_rows_per_chunk: Optional[int] = 10_000_000,
+        progress="auto",
     ) -> dict:
         """
         Find Monte-Carlo tracers by ParentID or TracerID.
@@ -1162,6 +1177,9 @@ class IDFinder:
         max_rows_per_chunk : int or None, optional
             Maximum number of rows to read per chunk when scanning files.
             Default is 10 million.
+
+        progress : {"auto", True, False}, optional
+            Show progress in notebooks and terminals automatically, force output, or suppress it.
 
         Returns
         -------
@@ -1184,7 +1202,7 @@ class IDFinder:
         # istracerid=True is 1:1 -> safe to stop early (sequential only; NP>1 ignores it)
         raw = self.find(
             findID, id_field, return_fields, 
-            stop_early=istracerid, NP=NP,max_rows_per_chunk=max_rows_per_chunk)
+            stop_early=istracerid, NP=NP, max_rows_per_chunk=max_rows_per_chunk, progress=progress)
         return {
             'ParentID': raw[self.TRACER_PARENT_FIELD].astype(int),
             'TracerID': raw[self.TRACER_ID_FIELD].astype(int),
@@ -1206,6 +1224,7 @@ def find_by_id(
     stop_when_found: int = 0,
     NP: int = 1,
     max_rows_per_chunk: Optional[int] = 10_000_000,
+    progress="auto",
 ) -> Dict[str, np.ndarray]:
     """
     Search snapshot chunk files by matching IDs.
@@ -1225,6 +1244,7 @@ def find_by_id(
         stop_when_found=stop_when_found,
         NP=NP,
         max_rows_per_chunk=max_rows_per_chunk,
+        progress=progress,
     )
 
 def findtracer(
@@ -1235,6 +1255,7 @@ def findtracer(
     istracerid: bool = False,
     NP: int = 1,
     max_rows_per_chunk: Optional[int] = 10_000_000,
+    progress="auto",
 ) -> Dict[str, np.ndarray]:
     """
     Find MC tracers by ParentID or TracerID.
@@ -1250,6 +1271,7 @@ def findtracer(
         istracerid=istracerid,
         NP=NP,
         max_rows_per_chunk=max_rows_per_chunk,
+        progress=progress,
     )
 
 

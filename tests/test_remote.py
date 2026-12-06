@@ -11,7 +11,6 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlsplit
-from xml.etree import ElementTree
 
 import h5py
 import numpy as np
@@ -250,7 +249,7 @@ class RemoteSnapshotTest(unittest.TestCase):
         fields = {"star": ["Coordinates", "Masses"]}
         counts = source.particle_counts("Subhalo", 0)
         source.progress = True
-        with patch("AnastrisTNG.TNGapi.tqdm") as progress:
+        with patch("AnastrisTNG.TNGapi.open_progress") as progress:
             sub = source.particles("Subhalo", 0, fields, counts=counts)
             progress.assert_called_once()
             bar = progress.return_value.__enter__.return_value
@@ -328,7 +327,7 @@ class RemoteSnapshotTest(unittest.TestCase):
         source._particle_offsets("Subhalo", 0)
         self.calls.clear()
         source.progress = True
-        with patch("AnastrisTNG.TNGapi.tqdm") as progress:
+        with patch("AnastrisTNG.TNGapi.open_progress") as progress:
             source.particles("Subhalo", 0, {"star": ["Coordinates"]})
             progress.assert_called_once()
             bar = progress.return_value.__enter__.return_value
@@ -705,7 +704,7 @@ class RemoteSnapshotTest(unittest.TestCase):
         source.catalog("Halo", 0)
         source.progress = True
         self.calls.clear()
-        with patch("AnastrisTNG.TNGapi.tqdm") as progress:
+        with patch("AnastrisTNG.TNGapi.open_progress") as progress:
             data = source.particles("Halo", 0, {"star": ["Coordinates"], "dm": ["Coordinates"]})
             progress.assert_called_once()
             kwargs = progress.call_args.kwargs
@@ -715,7 +714,7 @@ class RemoteSnapshotTest(unittest.TestCase):
             self.assertEqual(bar.total, sum(call.args[0] for call in bar.update.call_args_list))
             self.assertTrue(bar.set_description_str.call_args.args[0].startswith("[Cutout | offsets via Range] "))
         np.testing.assert_array_equal(data["star"]["Coordinates"], self.samples[4]["Coordinates"][:3])
-        with patch("AnastrisTNG.TNGapi.tqdm") as progress:
+        with patch("AnastrisTNG.TNGapi.open_progress") as progress:
             source.particles("Halo", 0, {"star": ["Coordinates"], "dm": ["Coordinates"]})
             progress.assert_not_called()
 
@@ -1573,13 +1572,13 @@ class RemoteSnapshotTest(unittest.TestCase):
             response = self.respond(request, timeout)
             response.headers.pop("Content-Length")
             return response
-        with patch("AnastrisTNG.TNGapi.urlopen", side_effect=no_length), patch("AnastrisTNG.TNGapi.tqdm") as bar:
+        with patch("AnastrisTNG.TNGapi.urlopen", side_effect=no_length), patch("AnastrisTNG.TNGapi.open_progress") as bar:
             reopened = Snapshot.from_api("TNG50-1", 99, cache_dir=self.cache, api_key="test", progress=True)
             sub = reopened.load_particle(0)
             bar.assert_not_called()
             np.testing.assert_array_equal(sub.gas["rho"], self.samples[0]["Density"][:2])
             self.assertIsNone(bar.return_value.__enter__.return_value.total)
-            self.assertFalse(bar.call_args.kwargs["disable"])
+            self.assertIs(bar.call_args.args[0], True)
             meter = bar.return_value.__enter__.return_value
             meter.update.assert_called()
             stages = [call.args[0] for call in meter.set_postfix_str.call_args_list]
@@ -1607,7 +1606,7 @@ class RemoteSnapshotTest(unittest.TestCase):
             if stage == "Reading particle cache":
                 displayed.set()
 
-        with patch("AnastrisTNG.TNGapi.tqdm") as meter, patch.object(ParticleRowCache, "read", wait_for_display):
+        with patch("AnastrisTNG.TNGapi.open_progress") as meter, patch.object(ParticleRowCache, "read", wait_for_display):
             bar = meter.return_value.__enter__.return_value
             bar.set_postfix_str.side_effect = observe
             result = source.particles("Subhalo", 0, fields, counts=counts)
@@ -1615,16 +1614,44 @@ class RemoteSnapshotTest(unittest.TestCase):
             self.assertEqual(bar.set_postfix_str.call_args.args, ("Complete",))
         np.testing.assert_array_equal(result["star"]["Masses"], first["star"]["Masses"])
 
-    def last_svg(self, display):
-        # A short operation publishes its final image directly. A longer one
-        # updates the original image via its display handle.
+    def last_frame(self, display):
         bundle = display.mock_calls[-1].args[0]
-        self.assertEqual(bundle.get("text/html"), bundle["image/svg+xml"])
-        svg = ElementTree.fromstring(bundle["image/svg+xml"])
-        self.assertEqual(svg.tag, "{http://www.w3.org/2000/svg}svg")
-        self.assertEqual(svg.find("{*}title").text, bundle["text/plain"])
-        self.assertEqual(svg.get("aria-label"), bundle["text/plain"])
-        return svg
+        self.assertEqual(set(bundle), {"text/plain"})
+        self.assertEqual(len(bundle["text/plain"].splitlines()), 2)
+        return bundle["text/plain"]
+
+    def test_id_scan_reports_actual_rows_and_matches(self):
+        from AnastrisTNG.TNGtools import IDFinder
+
+        finder = IDFinder(str(self.local / "snapdir_099" / "snap_099.0.hdf5"))
+        field = "PartType0/ParticleIDs"
+        ids = self.samples[0]["ParticleIDs"][:1]
+        with patch("AnastrisTNG._progress._notebook_display") as display:
+            for workers, amount, percent in ((1, "1/2 rows", "50%"), (2, "2/2 rows", "100%")):
+                display.reset_mock()
+                result = finder.find(ids, field, [], stop_early=True, NP=workers, max_rows_per_chunk=1)
+                np.testing.assert_array_equal(result[field], ids)
+                display.assert_called_once()
+                frame = self.last_frame(display)
+                for detail in (field, amount, percent, "1 match"):
+                    self.assertIn(detail, frame)
+                self.assertEqual("Complete" in frame, workers == 1)
+                self.assertEqual("target reached" in frame, workers == 1)
+            display.reset_mock()
+            finder.find(ids, field, [], progress=False)
+            display.assert_not_called()
+
+    def test_redirected_progress_is_quiet_unless_forced(self):
+        from AnastrisTNG._progress import open_progress
+
+        with patch("sys.stderr", new_callable=io.StringIO) as log:
+            for mode in ("auto", False, True):
+                with open_progress(mode, "Reading metadata", total=1, unit="request") as bar:
+                    bar.update(1)
+                if mode is not True:
+                    self.assertEqual(log.getvalue(), "")
+            self.assertIn("Complete | ##########  100% | 1/1 request", log.getvalue())
+            self.assertNotIn("\r", log.getvalue())
 
     def test_notebook_progress_matches_known_and_unknown_response_lengths(self):
         source = self.remote(api_key="test")._source
@@ -1651,30 +1678,29 @@ class RemoteSnapshotTest(unittest.TestCase):
             return store(cache, *args, **kwargs)
 
         with ExitStack() as stack:
-            display = stack.enter_context(patch("AnastrisTNG.TNGapi._notebook_display"))
+            display = stack.enter_context(patch("AnastrisTNG._progress._notebook_display"))
             stack.enter_context(patch.object(source, "_progress", side_effect=create))
             stack.enter_context(patch.object(ParticleRowCache, "store", check_write))
             source.particles("Subhalo", 0, {"star": ["Masses"]}, counts=counts)
-            known = self.last_svg(display)
+            known = self.last_frame(display)
             with patch("AnastrisTNG.TNGapi.urlopen", side_effect=without_length):
                 source.particles("Subhalo", 0, {"star": ["Coordinates"]}, counts=counts)
-            unknown = self.last_svg(display)
+            unknown = self.last_frame(display)
         self.assertEqual(display.call_count, 2)
         self.assertEqual(meters[0].total, meters[0].n)
         self.assertIsNone(meters[1].total)
-        for svg in (known, unknown):
-            self.assertIn("Complete", svg.find("{*}title").text)
-            track, fill = svg.findall("{*}rect")[-2:]
-            self.assertEqual(float(fill.get("width")), float(track.get("width")))
-        self.assertIn("100%", known.find("{*}title").text)
-        self.assertIn("/?", unknown.find("{*}title").text)
-        self.assertNotIn("%", unknown.find("{*}title").text)
+        self.assertNotIn("Complete", known)
+        self.assertIn("Complete", unknown)
+        self.assertIn("\u2588" * 10 + "  100%", known)
+        self.assertIn("/?", unknown)
+        self.assertNotIn("%", unknown)
+        self.assertNotIn("\u2588", unknown)
 
-    def test_notebook_updates_one_svg_and_retains_elapsed_time_and_partial_bytes(self):
+    def test_notebook_updates_one_text_output_and_retains_elapsed_time_and_partial_bytes(self):
         source = self.remote(api_key="test")._source
         source.progress = "auto"
         clock = [10.]
-        with patch("AnastrisTNG.TNGapi._notebook_display") as display, \
+        with patch("AnastrisTNG._progress._notebook_display") as display, \
              patch("AnastrisTNG.TNGapi.time.monotonic", side_effect=lambda: clock[0]):
             update = display.return_value.update
             name = 'cutout <gas> & "stars"'
@@ -1688,21 +1714,20 @@ class RemoteSnapshotTest(unittest.TestCase):
                 bar.refresh()
                 display.assert_called_once()
                 self.assertEqual(display.call_args.kwargs, {"raw": True, "display_id": True})
-                live = self.last_svg(display)
-                title = live.find("{*}title").text
+                live = self.last_frame(display)
                 for value in ("60%", "12.0MB/20.0MB", "1.00 s", name):
-                    self.assertIn(value, title)
-                track, fill = live.findall("{*}rect")[-2:]
-                self.assertAlmostEqual(float(fill.get("width")) / float(track.get("width")), 0.6)
+                    self.assertIn(value, live)
+                self.assertIn("\u2588" * 6 + "\u2591" * 4, live)
                 for _ in range(10):
                     bar.refresh()
                 update.assert_not_called()
                 bar.update(8_000_000)
             update.assert_called_once()
             self.assertEqual(update.call_args.kwargs, {"raw": True})
-            final = self.last_svg(display)
-            for value in ("100%", "20.0MB/20.0MB", "1.00 s", "Complete"):
-                self.assertIn(value, final.find("{*}title").text)
+            final = self.last_frame(display)
+            self.assertEqual(final.splitlines()[0], name)
+            for value in ("100%", "20.0MB/20.0MB", "1.00 s"):
+                self.assertIn(value, final)
             display.assert_called_once()
 
             for error, status in ((RemoteDataError("partial transfer"), "Failed"), (KeyboardInterrupt(), "Interrupted")):
@@ -1713,10 +1738,9 @@ class RemoteSnapshotTest(unittest.TestCase):
                         raise error
                 display.assert_called_once()
                 update.assert_not_called()
-                partial = self.last_svg(display)
-                self.assertIn(status, partial.find("{*}title").text)
-                self.assertIn("60%", partial.find("{*}title").text)
-                self.assertNotEqual(partial.findall("{*}rect")[-1].get("fill"), fill.get("fill"))
+                partial = self.last_frame(display)
+                self.assertIn(status, partial)
+                self.assertIn("60%", partial)
 
             display.reset_mock()
             source.progress = False
@@ -1742,10 +1766,10 @@ class RemoteSnapshotTest(unittest.TestCase):
             response.read1 = read
             return response
 
-        with patch("AnastrisTNG.TNGapi._notebook_display") as display, \
+        with patch("AnastrisTNG._progress._notebook_display") as display, \
              patch("AnastrisTNG.TNGapi.urlopen", side_effect=interrupted), self.assertRaises(KeyboardInterrupt):
             source.particles("Subhalo", 0, {"gas": ["Density"]}, counts=counts)
-        frame = self.last_svg(display).find("{*}title").text
+        frame = self.last_frame(display)
         for value in ("50%", "Interrupted"):
             self.assertIn(value, frame)
 
