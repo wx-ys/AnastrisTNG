@@ -39,6 +39,20 @@ print(sub.gas["mHI"].sum())
 snap = Snapshot("/data/TNG50-1/output", 99)
 ```
 
+## 按 ID 查找粒子
+
+设置 `TNG_API_KEY`，将恒星粒子的 ID 作为 `star_ids` 传入。首次查询会顺序扫描快照分块，并将读取的 ID 列缓存在磁盘上。换一批 ID 不必重新下载这些列。离线查询如果缺少必需的数据，会报错而不是返回空结果。
+
+```python
+from AnastrisTNG.TNGtools import IDFinder
+
+finder = IDFinder.from_api("TNG50-1", 99)
+tracers = finder.find_tracers(star_ids)
+
+offline = IDFinder.from_api("TNG50-1", 99, offline=True)
+parents = offline.find_tracers(tracers["TracerID"], istracerid=True)
+```
+
 ## 分析示例
 
 | [径向剖面](examples/AnastrisTNG_profile-cn.ipynb) | [垂向剖面](examples/AnastrisTNG_profile-cn.ipynb) |

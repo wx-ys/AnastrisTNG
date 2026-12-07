@@ -7,6 +7,7 @@ galaxy profile: single: profile(), all: Profile_1D(). Class.
 '''
 
 from typing import Any, Dict, List, Optional, Tuple
+from pathlib import Path
 import multiprocessing as mp
 import re
 import math
@@ -736,9 +737,32 @@ class IDFinder:
     TRACER_PARENT_FIELD = 'PartType3/ParentID'
     TRACER_ID_FIELD     = 'PartType3/TracerID'
 
-    def __init__(self, basePath: str, snapNum: Optional[int] = None):
+    @classmethod
+    def from_api(cls, run, snap, *, cache_dir=None, local_dir=None, api_key=None,
+                 progress="auto", offline=False):
+        """Scan remote snapshot chunks sequentially, caching ID columns as native HDF5 byte ranges.
+
+        Mirror chunks in local_dir take precedence. offline=True forbids network
+        requests, including for uncached result rows. Set TNG_API_KEY or pass api_key.
+        """
+        from .TNGapi import ApiSource
+
+        if cache_dir is None:
+            cache_dir = Path.home() / ".cache" / "AnastrisTNG"
+        source = ApiSource(run, snap, cache_dir, local_dir, api_key, progress, offline)
+        return cls(source.local or str(source.root), snap, _source=source)
+
+    def __init__(self, basePath: str, snapNum: Optional[int] = None, *, _source=None):
         self.basePath = basePath
-        self.snapNum  = snapNum
+        self.snapNum = snapNum
+        self._source = _source
+        if _source is not None:
+            with _source.snapshot_chunk(0) as file:
+                header = file["Header"].attrs
+                self._numFiles = int(header["NumFilesPerSnapshot"])
+                self._nPart = getNumPart(header)
+            return
+
         self._files = self._resolve_files()
         self.snapPath = self._files[0]
 
@@ -795,6 +819,12 @@ class IDFinder:
         Accepts scalar IDs or array-like inputs.
         """
         ids = np.asarray(findID)
+        # A Python list mixing small ints and uint64-sized ints can promote
+        # to float64. Recover the original integers before deduplication.
+        if ids.dtype.kind == "f" and isinstance(findID, (list, tuple)):
+            original = np.asarray(findID, dtype=object)
+            if all(isinstance(item, (int, np.integer)) for item in original.flat):
+                ids = original
         if ids.ndim == 0:
             ids = ids.reshape(1)
         else:
@@ -1024,6 +1054,9 @@ class IDFinder:
         if id_field not in return_fields:
             return_fields.insert(0, id_field)
 
+        if self._source is not None and NP > 1:
+            raise ValueError("Remote IDFinder supports sequential scans only (NP=1)")
+
         if pt_num is not None and not self._nPart[pt_num]:
             return self._empty_result(return_fields)
 
@@ -1035,6 +1068,11 @@ class IDFinder:
         findID = np.unique(findID)
 
         stop_target = stop_when_found if stop_when_found > 0 else (len(findID) if stop_early else 0)
+
+        if self._source is not None:
+            mode = self._source.progress if progress == "auto" else progress
+            return self._find_remote(findID, id_field, return_fields, stop_target,
+                                     max_rows_per_chunk, mode)
 
         task_groups, total_rows = self._build_file_task_groups(
             id_field,
@@ -1090,6 +1128,74 @@ class IDFinder:
                     break
 
         return self._merge_chunks(chunks, return_fields)
+
+    @staticmethod
+    def _read_matched_rows(dataset, start, rows):
+        # h5py point selections become slow for large lists. Read dense
+        # matches as slices, and keep sparse selections short and sorted.
+        span = rows[-1] - rows[0] + 1
+        if span <= 2 * len(rows):
+            block = dataset[start + rows[0]:start + rows[-1] + 1]
+            return block[rows - rows[0]]
+        pieces = [dataset[start + rows[i:i + 512]] for i in range(0, len(rows), 512)]
+        return pieces[0] if len(pieces) == 1 else np.concatenate(pieces)
+
+    def _find_remote(self, ids, id_field, fields, stop_target, block_rows, progress):
+        if ids.dtype.kind not in "iu" and not (
+            ids.dtype.kind == "O" and all(isinstance(i, (int, np.integer)) for i in ids)
+        ):
+            raise ValueError("Remote IDFinder requires integer IDs")
+        chunks = {name: [] for name in fields}
+        matched = 0
+        pt = self._parse_field_path(id_field)
+        total = int(self._nPart[pt]) if pt is not None else None
+        tracer_pair = {self.TRACER_ID_FIELD, self.TRACER_PARENT_FIELD}
+        with open_progress(progress, f"Scanning {id_field}", total=total, unit="rows") as bar:
+            for chunk in range(self._numFiles):
+                with self._source.snapshot_chunk(chunk) as file:
+                    if id_field not in file:
+                        continue
+                    self._validate_fields_in_file(file, id_field, fields)
+                    key = file[id_field]
+                    if key.ndim != 1 or key.dtype.kind not in "iu":
+                        raise ValueError(f"Expected a one-dimensional integer ID column: {id_field}")
+                    if pt is not None and len(key) != file["Header"].attrs["NumPart_ThisFile"][pt]:
+                        raise ValueError(f"Unexpected row count for {id_field} in chunk {chunk}")
+
+                    # Compare integers in the column's domain. A signed/unsigned
+                    # comparison via float64 loses precision for adjacent large IDs.
+                    bounds = np.iinfo(key.dtype)
+                    wanted = ids[(ids >= bounds.min) & (ids <= bounds.max)].astype(key.dtype)
+                    if not len(key):
+                        continue
+                    partner = None
+                    if id_field in tracer_pair and tracer_pair.issubset(fields):
+                        partner, = tracer_pair - {id_field}
+                    limit = block_rows if block_rows and block_rows > 0 else 1_000_000
+                    for start, end in self._iter_ranges(len(key), limit):
+                        values = key[start:end]
+                        # Trace queries normally need both columns again with a different batch.
+                        paired = file[partner][start:end] if partner is not None else None
+                        if stop_target and matched >= stop_target:
+                            bar.update(end - start)
+                            continue
+                        rows = np.flatnonzero(np.isin(values, wanted))
+                        if len(rows):
+                            for name in fields:
+                                if name == id_field:
+                                    data = values[rows]
+                                elif name == partner:
+                                    data = paired[rows]
+                                else:
+                                    data = self._read_matched_rows(file[name], start, rows)
+                                chunks[name].append(data)
+                            matched += len(rows)
+                        bar.set_postfix_str(f"{matched} matches", refresh=False)
+                        bar.update(end - start)
+                # Finish caching the current ID column before stopping.
+                if stop_target and matched >= stop_target:
+                    break
+        return self._merge_chunks(chunks, fields)
 
     def _find_mp(
         self,
@@ -1203,9 +1309,10 @@ class IDFinder:
         raw = self.find(
             findID, id_field, return_fields, 
             stop_early=istracerid, NP=NP, max_rows_per_chunk=max_rows_per_chunk, progress=progress)
+        dtype = np.uint64 if self._source is not None else int
         return {
-            'ParentID': raw[self.TRACER_PARENT_FIELD].astype(int),
-            'TracerID': raw[self.TRACER_ID_FIELD].astype(int),
+            'ParentID': raw[self.TRACER_PARENT_FIELD].astype(dtype, copy=False),
+            'TracerID': raw[self.TRACER_ID_FIELD].astype(dtype, copy=False),
         }
 
 

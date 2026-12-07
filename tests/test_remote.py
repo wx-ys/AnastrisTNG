@@ -1620,6 +1620,101 @@ class RemoteSnapshotTest(unittest.TestCase):
         self.assertEqual(len(bundle["text/plain"].splitlines()), 2)
         return bundle["text/plain"]
 
+    def tracer_finder(self, *, offline=False, local_dir=None):
+        from AnastrisTNG.TNGtools import IDFinder
+        return IDFinder.from_api("TNG50-1", 99, cache_dir=self.cache, local_dir=local_dir,
+                                 api_key="test", offline=offline, progress=False)
+
+    def prepare_tracer_files(self):
+        base = 2**63 + 128
+        for chunk in range(2):
+            path = self.local / f"snapdir_099/snap_099.{chunk}.hdf5"
+            with h5py.File(path, "r+") as file:
+                attrs = file["Header"].attrs
+                attrs["NumFilesPerSnapshot"] = 2
+                for key, count in (("NumPart_Total", 4), ("NumPart_ThisFile", 2)):
+                    counts = attrs[key]
+                    counts[3] = count
+                    attrs.modify(key, counts)
+                file["PartType3/ParentID"] = np.array([base, base + 1 + chunk], dtype="uint64")
+                file["PartType3/TracerID"] = np.arange(2, dtype="uint64") + np.uint64(base + 2*chunk)
+                file["padding"] = np.zeros(150000, dtype="uint8")
+                file["PartType3/Extra"] = np.array([[1, 2], [3, 4]])
+            self.archive[f"snapshot-99.{chunk}.hdf5"] = path.read_bytes()
+        return base
+
+    def test_remote_idfinder_reuses_columns_for_different_ids(self):
+        base = self.prepare_tracer_files()
+        finder = self.tracer_finder()
+        result = finder.find_tracers(base, max_rows_per_chunk=1)
+        np.testing.assert_array_equal(result["TracerID"], np.array([base, base+2], dtype="uint64"))
+        self.assertEqual(result["TracerID"].dtype, np.uint64)
+        self.calls.clear()
+        for offline in (False, True):
+            again = self.tracer_finder(offline=offline).find_tracers(base+2)
+            np.testing.assert_array_equal(again["TracerID"], [np.uint64(base+3)])
+        with self.assertRaises(RemoteDataError):
+            self.tracer_finder(offline=True).find(base, "PartType3/ParentID", ["PartType3/Extra"])
+        self.assertFalse(self.calls)
+        sparse = finder.find(base, "PartType3/ParentID", ["PartType3/Extra"])
+        np.testing.assert_array_equal(sparse["PartType3/Extra"], [[1, 2], [1, 2]])
+        with self.assertRaisesRegex(ValueError, "NP"):
+            finder.find_tracers(base, NP=2)
+
+    def test_remote_idfinder_resumes_after_partial_scan(self):
+        base = self.prepare_tracer_files()
+        finder = self.tracer_finder()
+        result = finder.find_tracers(base, istracerid=True, max_rows_per_chunk=1)
+        np.testing.assert_array_equal(result["ParentID"], [np.uint64(base)])
+        self.assertNotIn("snapshot-99.1.hdf5", [name for name, _ in self.calls])
+        with self.assertRaises(RemoteDataError):
+            self.tracer_finder(offline=True).find_tracers(base)
+        self.calls.clear()
+        finder.find_tracers(base)
+        self.assertEqual({name for name, _ in self.calls}, {"snapshot-99.1.hdf5"})
+
+    def test_remote_idfinder_local_mirror_and_mixed_width_ids(self):
+        from AnastrisTNG.TNGtools import IDFinder
+        base = self.prepare_tracer_files()
+        finder = self.tracer_finder(local_dir=self.local, offline=True)
+        field = "PartType3/TracerID"
+        fields = ["PartType3/Extra"]
+        local = IDFinder(str(self.local), 99).find(np.uint64(base+1), field, fields)
+        result = finder.find([1, base+1], field, fields)
+        for name in local:
+            np.testing.assert_array_equal(local[name], result[name])
+        self.assertFalse(self.calls)
+
+    def test_remote_idfinder_retries_interrupted_id_column(self):
+        from AnastrisTNG.TNGapi import _RangeFile
+        self.prepare_tracer_files()
+        field = "PartType3/TracerID"
+        path = self.local / "snapdir_099/snap_099.0.hdf5"
+        with h5py.File(path, "r+") as file:
+            del file[field]
+            file[field] = np.arange(25000, dtype=np.uint64)
+            counts = file["Header"].attrs["NumPart_ThisFile"]
+            counts[3] = 25000
+            file["Header"].attrs.modify("NumPart_ThisFile", counts)
+            tail = file[field].id.get_offset() + file[field].nbytes - 1
+        self.archive["snapshot-99.0.hdf5"] = path.read_bytes()
+        finder = self.tracer_finder()
+        fetch = _RangeFile.fetch
+
+        def interrupt(stream, start, stop):
+            if start <= tail < stop:
+                raise RemoteDataError("interrupted column transfer")
+            return fetch(stream, start, stop)
+
+        with patch.object(_RangeFile, "fetch", interrupt):
+            with self.assertRaisesRegex(RemoteDataError, "interrupted column"):
+                finder.find(24999, field, [], stop_early=True, max_rows_per_chunk=4000)
+        with self.assertRaisesRegex(RemoteDataError, "Offline"):
+            self.tracer_finder(offline=True).find(24999, field, [], stop_early=True)
+        np.testing.assert_array_equal(finder.find(24999, field, [], stop_early=True)[field], [24999])
+        replay = self.tracer_finder(offline=True).find(20000, field, [], stop_early=True)
+        np.testing.assert_array_equal(replay[field], [20000])
+
     def test_id_scan_reports_actual_rows_and_matches(self):
         from AnastrisTNG.TNGtools import IDFinder
 
