@@ -57,17 +57,17 @@ def pynbody_to_hdf(hdf_keys):
     return m
 
 
-def first_hdf_group_for(basepath, snap, parttype):
-    """Open (and return) the first h5py group 'PartTypeN' that exists across chunks."""
+def _first_field_spec(basepath, snap, parttype, field):
+    """Read metadata from the first chunk containing this particle type."""
     import h5py
     n = partTypeNum(parttype)
     gname = "PartType" + str(n)
     i = 0
     while True:
-        f = h5py.File(snapPath(basepath, snap, i), 'r')
-        if gname in f:
-            return f[gname]
-        f.close()
+        with h5py.File(snapPath(basepath, snap, i), 'r') as file:
+            if gname in file:
+                dataset = file[gname][field]
+                return dataset.dtype, 1 if dataset.ndim <= 1 else dataset.shape[1]
         i += 1
 
 
@@ -123,11 +123,7 @@ class _LazyCtx:
             return units.no_unit
 
     def _field_spec(self, fam, hdf_name):
-        grp = first_hdf_group_for(self._basepath, self._snap, parttype_for_family(fam))
-        dset = grp[hdf_name]
-        dtype = dset.dtype
-        ndim = 1 if len(dset.shape) <= 1 else int(dset.shape[1])
-        return dtype, ndim
+        return _first_field_spec(self._basepath, self._snap, parttype_for_family(fam), hdf_name)
 
     def _gather(self, fam, hdf_name, index_array):
         if len(index_array) == 0:

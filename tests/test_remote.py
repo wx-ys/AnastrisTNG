@@ -1685,6 +1685,31 @@ class RemoteSnapshotTest(unittest.TestCase):
             np.testing.assert_array_equal(local[name], result[name])
         self.assertFalse(self.calls)
 
+    def test_remote_idfinder_rejects_inconsistent_partial_mirror(self):
+        base = self.prepare_tracer_files()
+        path = self.local / "snapdir_099/snap_099.1.hdf5"
+        path.unlink()
+        finder = self.tracer_finder(local_dir=self.local)
+        self.assertEqual(len(finder.find_tracers(base)["TracerID"]), 2)
+        with h5py.File(self.local / "snapdir_099/snap_099.0.hdf5", "r+") as file:
+            counts = file["Header"].attrs["NumPart_Total"]
+            counts[3] += 1
+            file["Header"].attrs.modify("NumPart_Total", counts)
+        with self.assertRaisesRegex(ValueError, "Inconsistent snapshot header in chunk 1"):
+            self.tracer_finder(local_dir=self.local, offline=True).find_tracers(base)
+
+    def test_remote_idfinder_signed_column_boundary(self):
+        self.prepare_tracer_files()
+        field = "PartType3/TracerID"
+        for path in (self.local / "snapdir_099").glob("*.hdf5"):
+            with h5py.File(path, "r+") as file:
+                del file[field]
+                file[field] = np.array([-2**63, 2**63 - 1], dtype=np.int64)
+        finder = self.tracer_finder(local_dir=self.local, offline=True)
+        wanted = np.array([2**63 - 1, 2**63], dtype=np.uint64)
+        matches = finder.find(wanted, field, [], stop_early=False)[field]
+        np.testing.assert_array_equal(matches, [2**63 - 1] * 2)
+
     def test_remote_idfinder_retries_interrupted_id_column(self):
         from AnastrisTNG.TNGapi import _RangeFile
         self.prepare_tracer_files()
@@ -1747,6 +1772,29 @@ class RemoteSnapshotTest(unittest.TestCase):
                     self.assertEqual(log.getvalue(), "")
             self.assertIn("Complete | ##########  100% | 1/1 request", log.getvalue())
             self.assertNotIn("\r", log.getvalue())
+
+    def test_metadata_progress_final_frame_no_longer_says_waiting(self):
+        source = self.remote(api_key="test")._source
+        source.progress = True
+        with patch("AnastrisTNG._progress._notebook_display") as display:
+            source._fetch_json("", "snapshot metadata", lambda value: value)
+        frame = self.last_frame(display)
+        self.assertIn("snapshot metadata", frame)
+        self.assertIn("100%", frame)
+        self.assertNotIn("Waiting", frame)
+
+    def test_progress_accepts_only_documented_modes_and_escapes_labels(self):
+        from AnastrisTNG._progress import open_progress
+
+        with self.assertRaises(ValueError):
+            open_progress(1, "metadata")
+        with patch("sys.stderr", new_callable=io.StringIO) as log:
+            with open_progress(True, "first\nline", total=1) as bar:
+                self.assertEqual(bar.desc, r"first\nline")
+                bar.set_description_str("next\tline")
+                bar.set_postfix_str("status\rline")
+            self.assertIn(r"next\tline", log.getvalue())
+            self.assertIn(r"status\rline", log.getvalue())
 
     def test_notebook_progress_matches_known_and_unknown_response_lengths(self):
         source = self.remote(api_key="test")._source

@@ -32,7 +32,7 @@ from pynbody.array import SimArray
 from pynbody.family import get_family
 
 from .TNGunits import groupcat_units, parameter_all_Description, snapshot_pa_name, snapshot_units
-from .TNGgroupcat import local_snapshot_header
+from .TNGgroupcat import _check_mirror_header, local_snapshot_header
 from .TNGload import concatenate_particle_arrays
 from .TNGparticlecache import ParticleRowCache, missing_rows
 
@@ -739,7 +739,7 @@ class ApiSource:
                 raise _IncompleteTransfer(f"Incomplete download for {resource} ({len(data)} of {total} bytes)")
             return json.loads(data)
 
-        with self._progress(f"Waiting for {resource}", total=1, unit="request") as bar:
+        with self._progress(resource, total=1, unit="request") as bar:
             try:
                 data = self._open(endpoint, resource, read=read, catalog_fallback=catalog_fallback)
             except RemoteDataError as exc:
@@ -903,6 +903,9 @@ class ApiSource:
         local = snapPath(self.local, self.snap, chunk) if self.local else None
         if local and Path(local).is_file():
             with h5py.File(local, "r") as file:
+                _check_mirror_header(file["Header"].attrs, self.run, self.snap)
+                if "Parameters" in file:
+                    _check_mirror_header(file["Parameters"].attrs, self.run, self.snap)
                 yield file
             return
 

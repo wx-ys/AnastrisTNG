@@ -13,7 +13,7 @@ if "ipykernel.zmqshell" in sys.modules:
 
 
 def validate_progress(mode):
-    if mode not in ("auto", True, False):
+    if not (isinstance(mode, bool) or isinstance(mode, str) and mode == "auto"):
         raise ValueError("progress must be 'auto', True or False")
 
 
@@ -23,6 +23,7 @@ def progress_visible(mode):
 
 def open_progress(mode, desc, *, started=None, **options):
     validate_progress(mode)
+    desc = _display_text(desc)
     if progress_visible(mode):
         if _notebook_display is not None or not sys.stderr.isatty():
             return _TextProgressBar(desc=desc, started=started, notebook=_notebook_display is not None, **options)
@@ -37,13 +38,25 @@ def _final_phase(detail, error):
     return f"{status} ({detail})" if detail and detail != status else status
 
 
-class _TerminalProgressBar(tqdm):
+def _display_text(value):
+    return "".join(c if c.isprintable() else ascii(c)[1:-1] for c in str(value))
+
+
+class _SafeProgressBar(tqdm):
+    def set_description_str(self, desc=None, refresh=True):
+        super().set_description_str(_display_text(desc or ""), refresh)
+
+    def set_postfix_str(self, s="", refresh=True):
+        super().set_postfix_str(_display_text(s), refresh)
+
+
+class _TerminalProgressBar(_SafeProgressBar):
     def __exit__(self, exc_type, exc, traceback):
         self.set_postfix_str(_final_phase(self.postfix, exc), refresh=False)
         super().__exit__(exc_type, exc, traceback)
 
 
-class _TextProgressBar(tqdm):
+class _TextProgressBar(_SafeProgressBar):
     """Publish one plain-text notebook output, or occasional newline-delimited log messages."""
 
     def __init__(self, *, started=None, notebook=False, **options):
