@@ -80,7 +80,10 @@ def simsnap_cover(f1, f2):
 
 def simsnap_merge(f1, f2):
     """
-    Merges twosimsnap f1 and f2 into a new simsnap f3.
+    Merge loaded arrays and their row indices for transfer by simsnap_cover.
+
+    The result is an eager intermediate, not a standalone lazy snapshot.
+    The destination Snapshot retains its own source and lazy context.
 
     Parameters:
     -----------

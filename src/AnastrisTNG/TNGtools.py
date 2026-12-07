@@ -761,6 +761,8 @@ class IDFinder:
                 header = file["Header"].attrs
                 self._numFiles = int(header["NumFilesPerSnapshot"])
                 self._nPart = getNumPart(header)
+                self._snapshot_identity = {name: header[name] for name in
+                                           ("Time", "Redshift", "BoxSize", "MassTable") if name in header}
             return
 
         self._files = self._resolve_files()
@@ -1153,6 +1155,12 @@ class IDFinder:
         with open_progress(progress, f"Scanning {id_field}", total=total, unit="rows") as bar:
             for chunk in range(self._numFiles):
                 with self._source.snapshot_chunk(chunk) as file:
+                    header = file["Header"].attrs
+                    if (int(header["NumFilesPerSnapshot"]) != self._numFiles
+                            or not np.array_equal(getNumPart(header), self._nPart)
+                            or any(not np.array_equal(header.get(name), value)
+                                   for name, value in self._snapshot_identity.items())):
+                        raise ValueError(f"Inconsistent snapshot header in chunk {chunk}")
                     if id_field not in file:
                         continue
                     self._validate_fields_in_file(file, id_field, fields)
@@ -1165,7 +1173,17 @@ class IDFinder:
                     # Compare integers in the column's domain. A signed/unsigned
                     # comparison via float64 loses precision for adjacent large IDs.
                     bounds = np.iinfo(key.dtype)
-                    wanted = ids[(ids >= bounds.min) & (ids <= bounds.max)].astype(key.dtype)
+                    if ids.dtype.kind == "O":
+                        wanted = np.array([int(i) for i in ids if bounds.min <= int(i) <= bounds.max],
+                                          dtype=key.dtype)
+                    else:
+                        source_bounds = np.iinfo(ids.dtype)
+                        wanted = ids
+                        if bounds.min > source_bounds.min:
+                            wanted = wanted[wanted >= ids.dtype.type(bounds.min)]
+                        if bounds.max < source_bounds.max:
+                            wanted = wanted[wanted <= ids.dtype.type(bounds.max)]
+                        wanted = wanted.astype(key.dtype, copy=False)
                     if not len(key):
                         continue
                     partner = None
