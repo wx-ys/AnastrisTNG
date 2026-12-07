@@ -39,6 +39,20 @@ For downloaded data, replace the line that opens the snapshot.
 snap = Snapshot("/data/TNG50-1/output", 99)
 ```
 
+## Find particles by ID
+
+Set `TNG_API_KEY` and supply your parent particle IDs as `star_ids`. The first lookup scans snapshot chunks sequentially and caches the ID columns on disk. Changing the IDs does not require downloading those columns again. An offline lookup raises an error if any required data are missing.
+
+```python
+from AnastrisTNG.TNGtools import IDFinder
+
+finder = IDFinder.from_api("TNG50-1", 99)
+tracers = finder.find_tracers(star_ids)
+
+offline = IDFinder.from_api("TNG50-1", 99, offline=True)
+parents = offline.find_tracers(tracers["TracerID"], istracerid=True)
+```
+
 ## Analysis examples
 
 | [Radial profile](examples/AnastrisTNG_profile-cn.ipynb) | [Vertical profile](examples/AnastrisTNG_profile-cn.ipynb) |

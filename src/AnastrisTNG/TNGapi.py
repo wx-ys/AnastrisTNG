@@ -898,6 +898,24 @@ class ApiSource:
                     yield file, stream
 
     @contextmanager
+    def snapshot_chunk(self, chunk):
+        """Open a snapshot chunk for an ID scan, retaining validated ranges for offline reuse."""
+        local = snapPath(self.local, self.snap, chunk) if self.local else None
+        if local and Path(local).is_file():
+            with h5py.File(local, "r") as file:
+                yield file
+            return
+
+        filename = f"snapshot-{self.snap}.{chunk}.hdf5"
+        path = self.root / "particles" / (filename + ".sqlite3")
+        if not path.is_file():
+            self._check_online(filename)
+        with self._block_database(path, writable=not self.offline) as (db, lock):
+            stream = _RangeFile(self, "../../files/" + filename, None, db, lock)
+            with h5py.File(stream, "r") as file:
+                yield file
+
+    @contextmanager
     def _raw_file(self, filename, local=None, *, progress=None, cache_only=False):
         with self._file_with_ranges(filename, local, progress=progress, cache_only=cache_only) as (file, _):
             yield file
