@@ -124,3 +124,17 @@ class StorageTest(unittest.TestCase):
             source = init.call_args.kwargs["_source"]
             self.assertEqual(source.root, self.root / ".cache/AnastrisTNG/TNG50-1/snap_099")
         self.assertFalse(self.root.exists())
+
+    def test_catalog_and_particle_validation_precedes_io(self):
+        source = self.source
+        for kind, number in (("Group", 1), ("Halo", -1), ("Subhalo", "0")):
+            for read in (source.catalog, lambda k, n: source.particles(k, n, {})):
+                with self.assertRaisesRegex(ValueError, "Expected Halo or Subhalo"):
+                    read(kind, number)
+        for field in ("Bad/Name", "", "1invalid", 7):
+            with self.assertRaisesRegex(ValueError, "Expected HDF5 field names"):
+                source._field_names([field])
+            with self.assertRaises(KeyError):
+                source.catalog("Halo", 0, field=field)
+        self.assertEqual(source._field_names(["Group_Mass", "Foo2", "Group_Mass"]), ["Group_Mass", "Foo2"])
+        self.assertFalse(self.root.exists())

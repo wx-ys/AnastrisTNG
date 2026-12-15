@@ -35,7 +35,7 @@ from .TNGunits import RUN_DEFAULTS as _RUN_DEFAULTS, groupcat_units, parameter_a
 from .TNGgroupcat import _check_mirror_header, local_snapshot_header
 from .TNGload import (
     _CATALOG as CATALOG, _PART_TYPE as PART_TYPE, _ZOOM_PART_TYPE as ZOOM_PART_TYPE,
-    concatenate_particle_arrays,
+    concatenate_particle_arrays, parttype_for_family as _family_name, pynbody_to_hdf as _pynbody_to_hdf,
 )
 from .TNGparticlecache import ParticleRowCache, missing_rows
 
@@ -1006,8 +1006,17 @@ class ApiSource:
             return file[dataset][:]
 
     @staticmethod
+    def _validate_object(kind, number):
+        if kind not in CATALOG or not isinstance(number, (int, np.integer)) or number < 0:
+            raise ValueError("Expected Halo or Subhalo and a non-negative integer ID")
+
+    @staticmethod
+    def _valid_field_name(name):
+        return isinstance(name, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", name) is not None
+
+    @staticmethod
     def _field_names(fields):
-        if any(not isinstance(k, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", k) for k in fields):
+        if any(not ApiSource._valid_field_name(k) for k in fields):
             raise ValueError("Expected HDF5 field names")
         return list(dict.fromkeys(fields))
 
@@ -1419,9 +1428,8 @@ class ApiSource:
 
     def catalog(self, kind, number, *, field=None):
         """Return the full native catalogue row, or one native value when a field is given."""
-        if kind not in CATALOG or not isinstance(number, (int, np.integer)) or number < 0:
-            raise ValueError("Expected Halo or Subhalo and a non-negative integer ID")
-        if field is not None and (not isinstance(field, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", field)):
+        self._validate_object(kind, number)
+        if field is not None and not self._valid_field_name(field):
             raise KeyError(field)
         if (kind, number) in self._catalogs:
             row = self._catalogs[kind, number]
@@ -1793,8 +1801,7 @@ class ApiSource:
     def particles(self, kind, number, fields, *, counts=None):
         if kind == "Zoom":
             return self._zoom_particles(number, fields)
-        if kind not in CATALOG or not isinstance(number, (int, np.integer)) or number < 0:
-            raise ValueError("Expected Halo or Subhalo and a non-negative integer ID")
+        self._validate_object(kind, number)
         if counts is None:
             counts = self.particle_counts(kind, number)
         counts = self._particle_type_vector(counts, "counts")
@@ -1862,7 +1869,7 @@ class ApiLazyContext:
     """_loaded_index tracks the source object of each row across merges and masks."""
     def __init__(self, owner, source):
         self.owner, self.source = owner, source
-        self.names = {fam: {snapshot_pa_name(k): k for k in keys} for fam, keys in source.fields.items()}
+        self.names = {fam: _pynbody_to_hdf(keys) for fam, keys in source.fields.items()}
 
     def bind_to(self, owner):
         return ApiLazyContext(owner, self.source)
@@ -1870,12 +1877,16 @@ class ApiLazyContext:
     def loadable_keys(self, fam=None):
         if fam is None:
             return sorted(set().union(*self.names.values()))
-        return sorted(self.names.get(getattr(fam, "name", fam), {}))
+        return sorted(self.names.get(_family_name(fam), {}))
 
-    def load_array(self, name, fam=None):
-        families = self.owner.families() if fam is None else [get_family(getattr(fam, "name", fam))]
+    def _field_families(self, name, fam):
+        families = self.owner.families() if fam is None else [get_family(_family_name(fam))]
         if not families or any(name not in self.names[f.name] for f in families):
             raise OSError(f"No particle field {name} for this selection")
+        return families
+
+    def load_array(self, name, fam=None):
+        families = self._field_families(name, fam)
         loaded = []
         for family in families:
             key = self.names[family.name][name]
@@ -1928,9 +1939,7 @@ class ApiObjectContext(ApiLazyContext):
         return owner
 
     def load_array(self, name, fam=None):
-        families = self.owner.families() if fam is None else [get_family(getattr(fam, "name", fam))]
-        if not families or any(name not in self.names[f.name] for f in families):
-            raise OSError(f"No particle field {name} for this selection")
+        families = self._field_families(name, fam)
         with self._batch_lock:
             self.read_fields(self._batch_fields or self._missing_fields((name,), families))
 

@@ -103,3 +103,7 @@ TNGload derives the public name-to-number maps from illustris_python.util.partTy
 ## 026 — Keep family selection and family indexing in one place each
 
 The historical public selector accepts strings with substring matches and sequences with exact membership. Preserve both. The two merge entry points normalize their selections in the same place. Rely on pynbody's family index implementation after simsnap_cover invalidates the old cache. Keep the different membership rules explicit in the two callers.
+
+## 027 — Validate requests at the API boundary
+
+Catalogue and particle requests share object checks. Field readers share the HDF5 name predicate but retain KeyError for a cell and ValueError for a list. Remote object and merged lazy contexts now share family resolution and use the local adapter's canonical HDF5 alias mapping. Their read strategies remain distinct.

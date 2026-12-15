@@ -74,3 +74,5 @@ The 14 first-party Python files form an acyclic graph. The other two package tre
 24. Migrated numeric family and group mappings to one definition. Verified exact aliases, discovery order, late reads, local and remote cluster zooms and subhalo selection.
 
 25. Removed duplicate selection preparation and manual index reconstruction. Verified alias handling, empty-family replacement, masked rows, signed and unsigned IDs, membership read failures and retry.
+
+26. Exercised invalid kinds, IDs, field names, duplicate fields, late field access and offline failures. Verified validation precedes I/O.
