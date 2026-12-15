@@ -128,25 +128,11 @@ class _LazyCtx:
     def bind_to(self, new_owner):
         return _LazyCtx(new_owner, self._basepath, self._snap, self._snap_offsets, self._family_hdf_keys)
 
-    @staticmethod
-    def _families():
-        return _FAMILY_ORDER
-
-    def _hdf_name(self, name):
-        return self._pynbody_to_hdf.get(name, name)
-
-    def _field_exists_for_family(self, fam, hdf_name):
-        keys = self._family_hdf_keys.get(fam, ())
-        return hdf_name in keys
-
     def _field_units(self, hdf_name):
         try:
             return snapshot_units(hdf_name)
         except KeyError:
             return units.no_unit
-
-    def _field_spec(self, fam, hdf_name):
-        return _first_field_spec(self._basepath, self._snap, parttype_for_family(fam), hdf_name)
 
     def _gather(self, fam, hdf_name, index_array):
         if len(index_array) == 0:
@@ -174,21 +160,23 @@ class _LazyCtx:
         return [snapshot_pa_name(key) for key in keys]
 
     def load_array(self, name, fam=None):
-        hdf_name = self._hdf_name(name)
-        fam_str = parttype_for_family(fam)          # None, or 'dm'/'gas'/'star'/'bh' (string key)
+        fam_str = parttype_for_family(fam)
         if fam_str is None:
             target = self._owner
-            fams = self._families()            # ['dm','gas','star','bh']
+            fams = _FAMILY_ORDER
+            names = self._pynbody_to_hdf
         else:
-            target = self._owner[fam]          # fam is a Family (framework) — indexing works
-            fams = [fam_str]
+            target = self._owner[fam]
+            fams = (fam_str,)
+            # A custom field in another family may have this same pynbody name.
+            names = pynbody_to_hdf(self._family_hdf_keys.get(fam_str, ()))
 
-        dtype = ndim = None
-        for fami in fams:
-            if fami in self._family_hdf_keys and self._field_exists_for_family(fami, hdf_name):
-                dtype, ndim = self._field_spec(fami, hdf_name)
+        hdf_name = names.get(name, name)
+        for family in fams:
+            if hdf_name in self._family_hdf_keys.get(family, ()):
+                dtype, ndim = _first_field_spec(self._basepath, self._snap, family, hdf_name)
                 break
-        if dtype is None:
+        else:
             raise OSError("No such array on disk: %s" % name)
 
         def allocate():
@@ -216,7 +204,7 @@ class _LazyCtx:
         created = set(target.keys()) - existing
         try:
             for family in fams:
-                if family not in indices or not self._field_exists_for_family(family, hdf_name):
+                if family not in indices or hdf_name not in self._family_hdf_keys.get(family, ()):
                     continue
                 values = self._gather(family, hdf_name, indices[family])
                 if values is not None:

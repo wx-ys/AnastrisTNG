@@ -3,6 +3,7 @@ import contextlib
 import io
 from unittest.mock import patch
 
+import h5py
 import numpy as np
 from pynbody.array import SimArray
 from pynbody.family import get_family
@@ -30,6 +31,17 @@ class SnapshotTest(SnapshotFixture):
         np.testing.assert_array_equal(obj.gas["rho"], self.samples[0]["Density"][:2])
         self.assertIsNot(obj.properties, snap.properties)
         self.assertIs(obj.properties["Mdm"].sim, obj)
+
+    def test_custom_field_does_not_hide_alias_in_another_family(self):
+        with h5py.File(self.local / "snapdir_099/snap_099.0.hdf5", "a") as shard:
+            shard["PartType5/rho"] = [81., 82.]
+        snap = Snapshot(str(self.local), 99)
+        obj = snap.load_particle(0, decorate=False)
+        for family in ("gas", "bh"):
+            self.assertIn("rho", obj.loadable_keys(family))
+        np.testing.assert_array_equal(obj.gas["rho"], self.samples[0]["Density"][:2])
+        self.assertEqual(obj.gas["rho"].units, snapshot_units("Density"))
+        np.testing.assert_array_equal(obj.bh["rho"], [81., 82.])
 
     def test_column_shape_units_and_unknown_names(self):
         for kind, method in (("Group", self.snap.halos_GC), ("Subhalo", self.snap.subhalos_GC)):

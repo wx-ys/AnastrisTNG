@@ -123,3 +123,7 @@ Snapshot and standalone selections both delegate to an owned lazy context. Inher
 ## 031 — Check schema keys and installed contracts in CI
 
 Reject shadowed literal dictionary keys and application imports from the gravity adapter. Install the PEP 508 parser for the contract job only. Keep the Python 3.8 pynbody preparation step separate and use one common installation check across the manual matrix.
+
+## 032 — Resolve local field aliases in the requested family
+
+A custom black hole field called rho can shadow the gas Density alias and trigger a derived estimate. For a family request resolve names only from that family’s ordered HDF5 keys. Preserve the whole-snapshot order and raw HDF5 access. Remove the forwarding helpers around name, family and dataset selection.
