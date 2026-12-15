@@ -67,3 +67,7 @@ Keep named exports including historical imported symbols. Resolve foundational i
 ## 017 — Commit SQLite schema creation explicitly
 
 With autocommit disabled, closing a connection rolls back uncommitted schema changes. Commit before the temporary database is closed and atomically published.
+
+## 018 — Construct profiles from the selection matrix
+
+The four projections differ by dimensions and a vertical cut. Gas is optional and each missing projection has a separate diagnostic. Keep the existing full-sample input for star-z until the scientific convention is confirmed. Do not intercept process cancellation.

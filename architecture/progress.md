@@ -56,3 +56,5 @@ The 14 first-party Python files form an acyclic graph. The other two package tre
 15. Compared all non-private symbols in eight namespaces to a separate import of 6b61224. The package retains all 183 baseline names. Added owner checks for common notebook entry points and verified detection of package-level back edges.
 
 16. Reproduced a missing metadata table under explicit transactions. Verified metadata and block tables in both the default and non-autocommit modes.
+
+17. Consolidated 16 profile constructors. Verified family aliases, projection parameters, optional gas failures and cancellation. Pending a scientific decision, star-z continues to use all particles.

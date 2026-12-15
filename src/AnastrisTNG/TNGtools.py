@@ -329,39 +329,24 @@ class Profile_1D:
             "Profile_1D -- assumes it's already at the center, and the disk is in the x-y plane"
         )
         print("If not, please use face_on()")
-        self.__P={'all':{}, 'star':{}, 'gas':{}, 'dm':{}}
-        self.__P['all']['r']=profile(sim, rmin=rmin, rmax=rmax, nbins=nbins,ndim=3, type=type, **kwargs)
-        self.__P['all']['R']=profile(sim, rmin=rmin, rmax=rmax, nbins=nbins, ndim=2, type=type, **kwargs)
-        self.__P['all']['Z']=profile(sim, rmin=rmin, rmax=rmax, nbins=nbins, ndim=2, type=type, zmax = zmax, **kwargs)
-        self.__P['all']['z']=profile(sim, rmin=rmin, rmax=rmax, nbins=nbins, ndim=3, type=type, zmax = zmax,**kwargs)
-        
-        self.__P['star']['r']=profile(sim.s, rmin=rmin, rmax=rmax, nbins=nbins,ndim=3, type=type, **kwargs)
-        self.__P['star']['R']=profile(sim.s, rmin=rmin, rmax=rmax, nbins=nbins, ndim=2, type=type, **kwargs)
-        self.__P['star']['Z']=profile(sim.s, rmin=rmin, rmax=rmax, nbins=nbins, ndim=2, type=type, zmax = zmax, **kwargs)
-        self.__P['star']['z']=profile(sim, rmin=rmin, rmax=rmax, nbins=nbins, ndim=3, type=type, zmax = zmax,**kwargs)
-        try:
-            self.__P['gas']['r']=profile(sim.g, rmin=rmin, rmax=rmax, nbins=nbins,ndim=3, type=type, **kwargs)
-        except:
-            print('No gas r')
-        try:
-            self.__P['gas']['R']=profile(sim.g, rmin=rmin, rmax=rmax, nbins=nbins, ndim=2, type=type, **kwargs)
-        except:
-            print('No gas R')
-        try:
-            self.__P['gas']['Z']=profile(sim.g, rmin=rmin, rmax=rmax, nbins=nbins, ndim=2, type=type, zmax = zmax, **kwargs)
-        except:
-            print('No gas Z')
-        try:
-            self.__P['gas']['z']=profile(sim.g, rmin=rmin, rmax=rmax, nbins=nbins, ndim=3, type=type, zmax = zmax,**kwargs)
-        except:
-            print('No gas z')
-        
-        self.__P['dm']['r']=profile(sim.dm, rmin=rmin, rmax=rmax, nbins=nbins, ndim=3, type=type, **kwargs)
-        self.__P['dm']['R']=profile(sim.dm, rmin=rmin, rmax=rmax, nbins=nbins, ndim=2, type=type, **kwargs)
-        self.__P['dm']['Z']=profile(sim.dm, rmin=rmin, rmax=rmax, nbins=nbins, ndim=2, type=type, zmax = zmax, **kwargs)
-        self.__P['dm']['z']=profile(sim.dm, rmin=rmin, rmax=rmax, nbins=nbins, ndim=3, type=type, zmax = zmax,**kwargs)
+        self.__P = {}
+        for family, attribute in (("all", None), ("star", "s"), ("gas", "g"), ("dm", "dm")):
+            projections = self.__P[family] = {}
+            for axis in ("r", "R", "Z", "z"):
+                options = {"zmax": zmax} if axis in ("Z", "z") else {}
+                ndim = 3 if axis in ("r", "z") else 2
+                # Historical star-z queries use all particles. Changing this
+                # would change published measurements made from the same inputs.
+                use_all = attribute is None or (family == "star" and axis == "z")
+                try:
+                    source = sim if use_all else getattr(sim, attribute)
+                    projections[axis] = profile(source, rmin=rmin, rmax=rmax, nbins=nbins,
+                                                ndim=ndim, type=type, **options, **kwargs)
+                except Exception:
+                    if family != "gas":
+                        raise
+                    print(f"No gas {axis}")
 
-    
     def _util_fa(self, ks):
         if set(['star', 's', 'Star']) & set(ks):
             return 'star'
