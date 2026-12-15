@@ -152,55 +152,44 @@ class Snapshot(_TNGSimSnap):
                 "groupcatalogs": _source.catalog_fields,
             }
             return
-        with h5py.File(snapPath(BasePath, Snap), 'r') as __file_pa:
-            self.loadable_parameters = {
-                "groupcatalogs": {
-                    kind: {key: parameter_all_Description("groupcatalogs", kind, key) for key in names}
-                    for kind, names in _catalog_fields(BasePath, Snap).items()
-                },
-                "snapshots": {},
-            }
-            if 'PartType0' in __file_pa:
-                self.loadable_parameters['snapshots']['gas'] = {
-                x: parameter_all_Description('snapshots', 'gas', x)
-                for x in list(__file_pa['PartType0'].keys())
-            }
-            if 'PartType4' in __file_pa:
-                self.loadable_parameters['snapshots']['star'] = {
-                x: parameter_all_Description('snapshots', 'star', x)
-                for x in list(__file_pa['PartType4'].keys())
-            }
-            if 'PartType1' in __file_pa:
-                self.loadable_parameters['snapshots']['dm'] = {
-                x: parameter_all_Description('snapshots', 'dm', x)
-                for x in list(__file_pa['PartType1'].keys())
-            }
-            if 'PartType5' in __file_pa:
-                self.loadable_parameters['snapshots']['bh'] = {
-                x: parameter_all_Description('snapshots', 'bh', x)
-                for x in list(__file_pa['PartType5'].keys())
-            }
-            # ---- lazy-load 支持 ----
-            from AnastrisTNG.TNGload import _LazyCtx
-            self._loaded_index = {f: np.array([], dtype=np.int64) for f in ('dm', 'gas', 'star', 'bh')}
-            self._lazy_ctx = _LazyCtx(self)
-            # 每 family -> HDF 字段集合(pynbody 名)。与上面 loadable_parameters 扫描同源,复用 __file_pa。
-            # 注意:一律用字符串 ('dm'/'gas'/'star'/'bh') 作 dict key(与 _loaded_index 一致)。
-            fam_hdf_keys = {}
-            fam_loadable = {}
-            for fam, ptnum in (('gas', 0), ('star', 4), ('dm', 1), ('bh', 5)):
-                group = 'PartType' + str(ptnum)
-                if group not in __file_pa:
-                    continue
-                keys = list(__file_pa[group].keys())
-                fam_hdf_keys[fam] = set(keys)
-                fam_loadable[fam] = [snapshot_pa_name(k) for k in keys]
-            try:
-                self._snap_offsets = getSnapOffsets(BasePath, Snap, 1, 'Group')['snapOffsets']
-            except Exception:
-                # 读不到 offsets 时仍允许构造 Snapshot(仅失去 lazy 能力),不破坏非 lazy 用法。
-                self._snap_offsets = None
-            self._lazy_ctx.set_snapshot_meta(BasePath, Snap, self._snap_offsets, fam_loadable, fam_hdf_keys)
+        self._init_local_fields(BasePath, Snap)
+
+    def _init_local_fields(self, base, snap):
+        """Use the same HDF5 key order for descriptions and lazy field lookup."""
+        from .illustris_python.util import partTypeNum
+        from .TNGload import _LazyCtx
+
+        fields = {}
+        with h5py.File(snapPath(base, snap), "r") as file:
+            for family in ("gas", "star", "dm", "bh"):
+                group = f"PartType{partTypeNum(family)}"
+                if group in file:
+                    fields[family] = tuple(file[group])
+
+        self.loadable_parameters = {
+            "groupcatalogs": {
+                kind: {key: parameter_all_Description("groupcatalogs", kind, key) for key in names}
+                for kind, names in _catalog_fields(base, snap).items()
+            },
+            "snapshots": {
+                family: {key: parameter_all_Description("snapshots", family, key) for key in keys}
+                for family, keys in fields.items()
+            },
+        }
+        try:
+            # Offsets are common to the snapshot. A one-group catalogue has only row 0.
+            self._snap_offsets = getSnapOffsets(base, snap, 0, "Group")["snapOffsets"]
+        except (OSError, KeyError, IndexError, ValueError):
+            # Allow partial local outputs without usable group offsets.
+            self._snap_offsets = None
+        self._loaded_index = {f: np.empty(0, dtype=np.int64) for f in ("dm", "gas", "star", "bh")}
+        self._lazy_ctx = _LazyCtx(self)
+        self._lazy_ctx.set_snapshot_meta(
+            base, snap, self._snap_offsets,
+            {family: [snapshot_pa_name(key) for key in keys] for family, keys in fields.items()},
+            {family: set(keys) for family, keys in fields.items()},
+        )
+
     @staticmethod
     def parameter_describe(table: str, contents: str, parameters: str) -> str:
         '''

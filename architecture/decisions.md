@@ -51,3 +51,7 @@ A cover replaces all rows. Clear the old global and family-only keys while their
 ## 013 — Separate particle self-gravity from target queries
 
 Use common kernel inputs and native unit construction. Target queries use only their selection. Derived arrays compute and cache the whole ancestor in physical units. For the Numba direct acceleration kernel, use a common temporary dtype for mixed widths. Do not cast stored arrays. Share center calculations while retaining the different apertures, empty-halo behavior and Snapshot diagnostics.
+
+## 014 — Discover local particle fields once
+
+Read each family group once and derive the existing description, lookup and membership structures from that ordered sequence. Use the bundled type resolver and row zero for global snapshot offsets. Keep the existing lazy binding protocol and the distinct API discovery path.

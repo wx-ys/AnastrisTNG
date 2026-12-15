@@ -104,3 +104,16 @@ class SnapshotTest(SnapshotFixture):
         gas = self.snap.gas
         np.testing.assert_array_equal(gas["rho"], self.samples[0]["Density"][[3, 0, 1, 2]])
         np.testing.assert_array_equal(gas["iord"], self.samples[0]["ParticleIDs"][[3, 0, 1, 2]])
+
+    def test_single_group_metadata_enables_lazy_reads(self):
+        import h5py
+
+        path = self.local / "groups_099" / "groups_099.0.hdf5"
+        with h5py.File(path, "a") as group:
+            group["Header"].attrs.update(Ngroups_Total=1, Ngroups_ThisFile=1)
+            lengths = group["Group/GroupLenType"][:1]
+            del group["Group/GroupLenType"]
+            group["Group/GroupLenType"] = lengths
+        snapshot = Snapshot(str(self.local), 99)
+        halo = snapshot.load_particle(0, groupType="Halo", decorate=False)
+        np.testing.assert_array_equal(halo.gas["rho"], self.samples[0]["Density"][:3])
