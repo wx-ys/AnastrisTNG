@@ -1,6 +1,7 @@
 """Disk cache publication and replay contracts, without contacting the TNG service."""
 
 import json
+import sqlite3
 import unittest
 from contextlib import contextmanager
 from tempfile import TemporaryDirectory
@@ -84,3 +85,16 @@ class StorageTest(unittest.TestCase):
                     self.fail("unpublished database was opened")
         self.assertFalse(list(self.root.rglob("*.sqlite3")))
         self.assertFalse(list(self.root.rglob("*.part")))
+
+    @unittest.skipUnless(hasattr(sqlite3, "LEGACY_TRANSACTION_CONTROL"), "requires SQLite transaction modes")
+    def test_initialization_commits_before_publishing(self):
+        connect = sqlite3.connect
+
+        def transactional(path, **kwargs):
+            return connect(path, autocommit=False, **kwargs)
+
+        with patch("AnastrisTNG.TNGapi.sqlite3.connect", side_effect=transactional):
+            self.source._store_object_value("Halo", 3, "info", "{}")
+            self.assertEqual(self.source._object_json("Halo", 3, "info"), {})
+            with self.source._block_database(self.root / "range.sqlite3", writable=True) as (db, _):
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM blocks").fetchone(), (0,))

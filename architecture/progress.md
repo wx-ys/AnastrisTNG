@@ -54,3 +54,5 @@ The 14 first-party Python files form an acyclic graph. The other two package tre
 14. A range crossing 2^63 selected nine candidates instead of two in the local reader. Added coverage for this boundary, mixed boolean queries and block transitions. Rechecked local workers and remote mirrors.
 
 15. Compared all non-private symbols in eight namespaces to a separate import of 6b61224. The package retains all 183 baseline names. Added owner checks for common notebook entry points and verified detection of package-level back edges.
+
+16. Reproduced a missing metadata table under explicit transactions. Verified metadata and block tables in both the default and non-autocommit modes.

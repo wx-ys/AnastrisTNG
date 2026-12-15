@@ -581,6 +581,7 @@ def _initialize_database(path, schema, *, lock=None):
             # Close SQLite before publishing the file, including on Windows.
             with _atomic_write(path) as tmp, closing(sqlite3.connect(tmp)) as db:
                 db.executescript(schema)
+                db.commit()
 
 
 def align_rows(ids, wanted):

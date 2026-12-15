@@ -63,3 +63,7 @@ Limit binary-search temporary arrays to 65,536 rows, independently of I/O chunk 
 ## 016 — Make the existing import surface explicit
 
 Keep named exports including historical imported symbols. Resolve foundational imports directly, with the legacy names grouped separately. A wildcard in an implementation module silently enlarged the package interface whenever a contributor added an import. Reject first-party wildcard imports, reverse dependencies on the package facade and mutable argument defaults. Leave bundled library code unchanged.
+
+## 017 — Commit SQLite schema creation explicitly
+
+With autocommit disabled, closing a connection rolls back uncommitted schema changes. Commit before the temporary database is closed and atomically published.
