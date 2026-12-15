@@ -167,24 +167,41 @@ class _LazyCtx:
         if dtype is None:
             raise OSError("No such array on disk: %s" % name)
 
-        target._create_array(name, ndim, dtype=dtype)
-        u = self._field_units(hdf_name)
-        if u is not units.no_unit:
-            target[name].units = u
+        def allocate():
+            unit = self._field_units(hdf_name)
+            target._create_array(name, ndim, dtype=dtype)
+            array = target[name]
+            if unit is not units.no_unit:
+                array.units = unit
+            return array
 
-        for fami in fams:
-            if fami not in self._owner._loaded_index:
-                continue
-            idx = self._owner._loaded_index[fami]
-            if not self._field_exists_for_family(fami, hdf_name):
-                continue
-            vals = self._gather(fami, hdf_name, idx)
-            if vals is None:
-                continue
-            if fam_str is None:
-                self._owner[name][self._owner._family_slice[_family_obj(fami)]] = vals
-            else:
-                target[name][:] = vals
+        indices = self._owner._loaded_index
+        if fam_str is not None:
+            # Creating the last family can promote all siblings to one array.
+            # Finish the read first so a failure cannot trigger that promotion.
+            values = self._gather(fam_str, hdf_name, indices[fam_str]) if fam_str in indices else None
+            array = allocate()
+            if values is not None:
+                array[:] = values
+            return
+
+        # Stream into the final array one family at a time. Track all names
+        # created by pynbody, including the component aliases of vector fields.
+        existing = set(target.keys())
+        array = allocate()
+        created = set(target.keys()) - existing
+        try:
+            for family in fams:
+                if family not in indices or not self._field_exists_for_family(family, hdf_name):
+                    continue
+                values = self._gather(family, hdf_name, indices[family])
+                if values is not None:
+                    array[target._family_slice[_family_obj(family)]] = values
+                    del values  # Release this family before gathering the next.
+        except BaseException:
+            for key in created:
+                del target[key]
+            raise
 
 
 def _family_obj(name):

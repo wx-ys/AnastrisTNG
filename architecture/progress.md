@@ -60,3 +60,5 @@ The 14 first-party Python files form an acyclic graph. The other two package tre
 17. Consolidated 16 profile constructors. Verified family aliases, projection parameters, optional gas failures and cancellation. Pending a scientific decision, star-z continues to use all particles.
 
 18. Verified all supported runs, invalid path-like labels, snapshot bounds, the default cache location for both readers and offline behavior.
+
+19. Reproduced partially initialized local arrays after read failures. Four regression tests cover family promotion, interrupted vectors, partial global reads and retries.

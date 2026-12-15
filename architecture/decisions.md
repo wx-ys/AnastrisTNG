@@ -75,3 +75,7 @@ The four projections differ by dimensions and a vertical cut. Gas is optional an
 ## 019 — Give ApiSource sole ownership of cache defaults
 
 Resolve the default directory at construction time, once for both public readers. Derive supported simulation names from the published run table and freeze the set for path validation. Limits for original Illustris and TNG remain distinct. Preserve credential priority and avoid creating directories at construction.
+
+## 020 — Keep failed local reads retryable
+
+For a single family gather before allocating, because pynbody may promote siblings on the last allocation. For full snapshots stream into the destination and remove only newly created names on failure. Re-raise the original error or interrupt. This avoids a second full-sized snapshot buffer.
