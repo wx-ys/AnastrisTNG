@@ -30,3 +30,5 @@ The 14 first-party Python files form an acyclic graph. The other two package tre
 2. Consolidated field metadata. Compared 10 aliases, 59 snapshot units, 86 catalogue units and 166 descriptions with the baseline. Five focused tests and the 96 offline integration cases passed.
 
 3. Replaced five copies of the cache publication protocol. Five focused failure, contention and offline checks passed alongside the existing cache replay tests.
+
+4. Reused the synthetic HDF5 fixture, consolidated view and column behavior and fixed the HaloID keyword failure in discovery. Nine catalogue and three snapshot tests cover single-row, empty and split catalogues, unit fallback, membership, lazy binding and zoom selections.

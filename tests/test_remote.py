@@ -28,7 +28,7 @@ class Response(io.BytesIO):
         self.headers = {"Content-Length": str(len(data))}
 
 
-class RemoteSnapshotTest(unittest.TestCase):
+class SnapshotFixture(unittest.TestCase):
     def setUp(self):
         stack = ExitStack()
         self.addCleanup(stack.close)
@@ -182,6 +182,8 @@ class RemoteSnapshotTest(unittest.TestCase):
                 for start in range(0, len(content), block_size) if start not in omitted])
         return path
 
+
+class RemoteSnapshotTest(SnapshotFixture):
     def test_default_cache_created_on_first_online_write(self):
         home = self.cache.parent / "home"
         expected = home / ".cache/AnastrisTNG/TNG50-1/snap_099"

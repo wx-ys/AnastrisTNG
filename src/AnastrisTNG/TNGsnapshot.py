@@ -26,9 +26,52 @@ def gravity_parallel() -> bool:
 class _CatalogueViews:
     """Cache object views until a particle merge changes their row selections."""
 
-    def __init__(self):
+    def __init__(self, snaps):
+        self._snap = snaps
         self._data = {}
         self._stale = set()
+
+    def GC(self, key, IDs=None):
+        """Stack a field in the requested ID order, defaulting to loaded catalogues."""
+        if IDs is None:
+            IDs = getattr(self._snap, "GC_loaded_" + self._view_type._catalog_kind)
+        values = [self[str(number)].GC[key] for number in IDs]
+        result = SimArray(np.array(values), values[0].units)
+        result.sim = self._snap
+        return result
+
+    def load_GC(self):
+        """Refresh catalogues for the views already in the cache."""
+        for obj in self._data.values():
+            obj.load_GC()
+
+    def physical_units(self):
+        """Convert cached catalogues without fetching deferred fields."""
+        for obj in self._data.values():
+            obj.GC_physical_units()
+
+    def _generate_value(self, key):
+        kind = self._view_type._catalog_kind
+        field = kind + "ID"
+        total = self._snap.properties[kind + "s_total"]
+        number = int(key)
+        if not 0 <= number < total:
+            print(
+                f"InputError: {key}, {field} should be a non-negative integer and \n"
+                f"less than the total number of {kind}s in this snapshot :",
+                total,
+            )
+            return None
+
+        # An empty slice remains a valid pynbody view before any particles load.
+        rows = np.where(self._snap[field] == number) if field in self._snap else None
+        selection = self._snap[rows] if rows is not None and len(rows[0]) else self._snap[:0]
+        selection._descriptor = f"{kind}_{key}"
+        return selection
+
+    def __repr__(self):
+        kind = self._view_type._catalog_kind
+        return f'<{kind}s "{self._snap.filename}" num={len(self._data)}>'
 
     def keys(self):
         return self._data.keys()
@@ -771,6 +814,40 @@ class Basehalo(SubSnap):
             except:
                 super().transform(matrix)
 
+
+class _CataloguedHalo(Basehalo):
+    """A particle view with a named halo or subhalo row, loaded eagerly or on demand."""
+
+    def __init__(self, simarray, *, defer_catalog=False):
+        label = simarray.filename.rsplit("_", 1)[-1]
+        number = int(label)
+        super().__init__(self._select_particles(simarray, number))
+        self._descriptor = f"{self._catalog_kind}_{label}"
+        self._GC[self._catalog_kind + "ID"] = number
+        # An initially empty view can gain particles through subhalo matching.
+        # That alone should never trigger a catalogue read.
+        if defer_catalog:
+            self._gc_pending = True
+        elif len(simarray):
+            self.load_GC()
+
+    @staticmethod
+    def _select_particles(simarray, number):
+        return simarray
+
+    def load_GC(self):
+        """Load the complete catalogue row from the snapshot's data source."""
+        source = getattr(self.ancestor, "_source", None)
+        number = self._GC[self._catalog_kind + "ID"]
+        if source is None:
+            fields = self._local_catalog(self._GC["filedir"], self._GC["Snapshot"], number)
+        else:
+            fields = source.catalog_arrays(self._catalog_kind, number)
+        self._set_catalog(fields)
+
+    def __repr__(self):
+        field = self._catalog_kind + "ID"
+        return f'<{self._catalog_kind} "{self.ancestor.filename}" {field}={self._GC[field]}>'
 
 
 # some deride_property

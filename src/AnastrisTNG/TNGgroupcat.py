@@ -300,75 +300,67 @@ def get_eps_Mdm(Snapshot, header=None):
         eps = SimArray(max_phys, units.kpc / units.h)
     return eps, SimArray(mass, 1e10 * units.Msol / units.h)
 
-def get_Subhalo_property(BasePath, Snap, subhaloID):
-
-    single = subhaloproperties(BasePath, Snap, subhaloID)
-    Subhalo = simdict.SimDict()
-
-    for i in single:
-        Subhalo[subhalo_pa_name(i)] = single[i]
-    Subhalo['ID'] = subhaloID
-    snapshot = get_Snapshot_property(BasePath, Snap)
-    for i in snapshot:
-        Subhalo[i] = snapshot[i]
-    return Subhalo
-
 
 def get_groupcatalogs_pa(Base, Snap):
-    groupcatalog = {}
-    groupcatalog['halo'] = _get_Halo_pa(Base, Snap)
-    groupcatalog['subhalo'] = _get_Subhalo_pa(Base, Snap)
-    return groupcatalog
+    """Discover local field names without requiring a row or a particle offset."""
+    fields = {"halo": [], "subhalo": []}
+    pending = {"halo": "Group", "subhalo": "Subhalo"}
+    chunk, count = 0, 1
+    while pending and chunk < count:
+        with h5py.File(gcPath(Base, Snap, chunk), "r") as file:
+            if chunk == 0:
+                header = file["Header"].attrs
+                count = int(header.get("NumFiles", 1))
+                if header.get("Ngroups_Total") == 0:
+                    pending.pop("halo")
+                if header.get("Nsubgroups_Total", header.get("Nsubhalos_Total")) == 0:
+                    pending.pop("subhalo")
+            for kind, group in list(pending.items()):
+                if group in file and len(file[group]):
+                    fields[kind] = list(file[group])
+                    del pending[kind]
+        chunk += 1
+    if pending:
+        raise KeyError(f"Missing catalogue groups: {', '.join(pending.values())}")
+    return fields
 
 
-def _get_Subhalo_pa(BasePath, Snap):
+def _object_properties(base, snap, number, fields, rename):
+    properties = simdict.SimDict()
+    for name, value in fields.items():
+        properties[rename(name)] = value
+    properties["ID"] = number
+    for name, value in get_Snapshot_property(base, snap).items():
+        properties[name] = value
+    return properties
 
-    return list(loadSingle(BasePath, Snap, subhaloID=1).keys())
 
-
-def _get_Halo_pa(BasePath, Snap):
-
-    return list(loadSingle(BasePath, Snap, HaloID=1).keys())
+def get_Subhalo_property(BasePath, Snap, subhaloID):
+    fields = subhaloproperties(BasePath, Snap, subhaloID)
+    return _object_properties(BasePath, Snap, subhaloID, fields, subhalo_pa_name)
 
 
 def get_Halo_property(BasePath, Snap, haloID):
-
-    single = haloproperties(BasePath, Snap, haloID)
-    Halo1 = simdict.SimDict()
-
-    for i in single:
-        Halo1[halo_pa_name(i)] = single[i]
-    Halo1['ID'] = haloID
-    snapshot = get_Snapshot_property(BasePath, Snap)
-    for i in snapshot:
-        Halo1[i] = snapshot[i]
-    return Halo1
+    fields = haloproperties(BasePath, Snap, haloID)
+    return _object_properties(BasePath, Snap, haloID, fields, halo_pa_name)
 
 
 def subhalosproperty(BasePath, Snap, fields):
-    subhalos = loadSubhalos(BasePath, Snap, fields=fields)
-    return subhalos
+    return loadSubhalos(BasePath, Snap, fields=fields)
 
 
 def halosproperty(BasePath, Snap, fields):
+    return loadHalos(BasePath, Snap, fields=fields)
 
-    halos = loadHalos(BasePath, Snap, fields=fields)
-    return halos
+
+def _catalog_with_units(fields):
+    """Local full rows require a known unit for every field."""
+    return {name: SimArray(value, groupcat_units(name)) for name, value in fields.items()}
 
 
 def subhaloproperties(BasePath, Snap, subhaloID):
-
-    single = loadSingle(BasePath, Snap, subhaloID=subhaloID)
-    for i in single:
-        single[i] = SimArray(single[i], groupcat_units(i))
-
-    return single
+    return _catalog_with_units(loadSingle(BasePath, Snap, subhaloID=subhaloID))
 
 
 def haloproperties(BasePath, Snap, haloID):
-
-    single = loadSingle(BasePath, Snap, haloID=haloID)
-    for i in single:
-        single[i] = SimArray(single[i], groupcat_units(i))
-
-    return single
+    return _catalog_with_units(loadSingle(BasePath, Snap, haloID=haloID))

@@ -23,7 +23,7 @@ from AnastrisTNG.TNGload import _TNGSimSnap, particle_id_dtype
 from AnastrisTNG.TNGsubhalo import Subhalos, Subhalo
 from AnastrisTNG.TNGhalo import Halos, Halo
 from AnastrisTNG.TNGgroupcat import (
-    get_eps_Mdm, get_parttype, haloproperties, halosproperty, loadSingle, local_snapshot_header,
+    get_groupcatalogs_pa as _catalog_fields, get_eps_Mdm, get_parttype, haloproperties, halosproperty, loadSingle, local_snapshot_header,
     simsnap_cover, simsnap_merge, subhaloproperties, subhalosproperty,
 )
 from AnastrisTNG.pytreegrav import Accel, Potential, PotentialTarget, AccelTarget
@@ -149,21 +149,12 @@ class Snapshot(_TNGSimSnap):
             }
             return
         with h5py.File(snapPath(BasePath, Snap), 'r') as __file_pa:
-            __halo_pa = list(loadSingle(BasePath, Snap, haloID=1).keys())
-            __subhalo_pa = list(loadSingle(BasePath, Snap, subhaloID=1).keys())
             self.loadable_parameters = {
-            'groupcatalogs': {
-                'halo': {
-                x: parameter_all_Description('groupcatalogs', 'halo', x)
-                for x in __halo_pa
+                "groupcatalogs": {
+                    kind: {key: parameter_all_Description("groupcatalogs", kind, key) for key in names}
+                    for kind, names in _catalog_fields(BasePath, Snap).items()
                 },
-                'subhalo': {
-                # Retrieve a description of the parameter for the specified group catalog and subhalo.
-                x: parameter_all_Description('groupcatalogs', 'subhalo', x)
-                for x in __subhalo_pa
-                },
-            },
-            'snapshots': {},
+                "snapshots": {},
             }
             if 'PartType0' in __file_pa:
                 self.loadable_parameters['snapshots']['gas'] = {
@@ -281,53 +272,40 @@ class Snapshot(_TNGSimSnap):
         )
 
     def halos_GC(self, fields: List[str]):
+        """Return one FoF catalogue column or a mapping of columns."""
+        return self._catalog_columns("Halo", fields)
+
+    def subhalos_GC(self, fields: List[str]):
+        """Return one subhalo catalogue column or a mapping of columns."""
+        return self._catalog_columns("Subhalo", fields)
+
+    def _catalog_columns(self, kind, fields):
         if isinstance(fields, str):
-            fields = list([fields])
-        if isinstance(fields, list):
-            halosGC = (self._source.catalog_columns("Halo", fields) if self._source is not None
-                       else halosproperty(self.properties['filedir'], self.snapshot, fields))
-            if len(fields) == 1:
-                try:
-                    hGC = SimArray(halosGC, groupcat_units(fields[0]))
-                    hGC.sim =self
-                    return hGC
-                except:
-                    return halosGC
-            for i in halosGC:
-                try:
-                    halosGC[i] = SimArray(halosGC[i], groupcat_units(i))
-                    halosGC[i].sim = self
-                except:
-                    continue
-            return halosGC
-        else:
+            fields = [fields]
+        if not isinstance(fields, list):
             print('fields must be a str or list of the parameter name!')
             return
 
-    def subhalos_GC(self, fields: List[str]):
-        if isinstance(fields, str):
-            fields = list([fields])
-        if isinstance(fields, list):
-            subhaloGC = (self._source.catalog_columns("Subhalo", fields) if self._source is not None
-                         else subhalosproperty(self.properties['filedir'], self.snapshot, fields))
-            if len(fields) == 1:
-                try:
-                    subGC = SimArray(subhaloGC, groupcat_units(fields[0]))
-                    subGC.sim = self
-                    return subGC
-                except:
-                    return subhaloGC
-            
-            for i in subhaloGC:
-                try:
-                    subhaloGC[i] = SimArray(subhaloGC[i], groupcat_units(i))
-                    subhaloGC[i].sim = self
-                except:
-                    continue
-            return subhaloGC
+        if self._source is None:
+            read = halosproperty if kind == "Halo" else subhalosproperty
+            data = read(self.properties["filedir"], self.snapshot, fields)
         else:
-            print('fields must be a str or list of the parameter name!')
-            return
+            data = self._source.catalog_columns(kind, fields)
+
+        def with_units(name, values):
+            # Whole-column queries allow unknown run-specific fields and counts.
+            try:
+                column = SimArray(values, groupcat_units(name))
+                column.sim = self
+                return column
+            except (KeyError, TypeError, ValueError):
+                return values
+
+        if len(fields) == 1:
+            return with_units(fields[0], data)
+        for name, values in data.items():
+            data[name] = with_units(name, values)
+        return data
 
     def load_GC(self):
         """

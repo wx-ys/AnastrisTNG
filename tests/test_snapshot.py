@@ -1,0 +1,80 @@
+"""Contracts for snapshot field discovery, selection, zooms and late reads."""
+import contextlib
+import io
+from unittest.mock import patch
+
+import numpy as np
+from pynbody.array import SimArray
+from pynbody.family import get_family
+
+from AnastrisTNG import Snapshot, TNGsimulation
+from AnastrisTNG.TNGunits import snapshot_units
+from test_remote import SnapshotFixture
+
+
+class SnapshotTest(SnapshotFixture):
+    def setUp(self):
+        super().setUp()
+        self.snap = Snapshot(str(self.local), 99)
+
+    def test_local_discovery_and_lazy_binding(self):
+        snap = self.snap
+        fields = snap.loadable_parameters
+        self.assertEqual(list(fields["snapshots"]), ["gas", "star", "dm", "bh"])
+        self.assertEqual(set(fields["groupcatalogs"]["halo"]), set(self.catalog["Group"]))
+        self.assertIn("Density", fields["snapshots"]["gas"])
+        self.assertEqual(snap.loadable_keys("gas"), snap.loadable_keys(get_family("gas")))
+        self.assertNotIn("rho", snap.loadable_keys("dm"))
+        obj = snap.load_particle(0, decorate=False)
+        self.assertEqual(obj.loadable_keys(), snap.loadable_keys())
+        np.testing.assert_array_equal(obj.gas["rho"], self.samples[0]["Density"][:2])
+        self.assertIsNot(obj.properties, snap.properties)
+        self.assertIs(obj.properties["Mdm"].sim, obj)
+
+    def test_column_shape_units_and_unknown_names(self):
+        for kind, method in (("Group", self.snap.halos_GC), ("Subhalo", self.snap.subhalos_GC)):
+            mass, length = kind + "Mass", kind + "LenType"
+            column = method(mass)
+            self.assertIsInstance(column, SimArray)
+            self.assertIs(column.sim, self.snap)
+            np.testing.assert_array_equal(column, self.catalog[kind][mass])
+            np.testing.assert_array_equal(method([mass]), column)
+            result = method([mass, length])
+            self.assertEqual(result[mass].units, column.units)
+            np.testing.assert_array_equal(result[length], self.catalog[kind][length])
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertIsNone(method((mass,)))
+            self.assertIn("fields must be", out.getvalue())
+        raw = np.array([5, 7])
+        with patch.object(TNGsimulation, "halosproperty", return_value=raw):
+            self.assertIs(self.snap.halos_GC("PrivateColumn"), raw)
+
+    def test_local_zoom_membership_and_custom_fields(self):
+        offsets = dict(HaloIDs=np.array([90, 91]),
+                       GroupsTotalLengthByType=np.array([[0]*6, [1, 2, 0, 0, 1, 0]]),
+                       OuterFuzzTotalLengthByType=np.array([[0]*6, [1, 1, 0, 0, 0, 1]]))
+        families = {"gas": (0, 2), "dm": (1, 3), "star": (4, 1), "bh": (5, 1)}
+
+        def read(base, snap, number, family, fields):
+            pt, count = families[family]
+            return {key: self.samples[pt][key][:count] for key in fields}
+
+        self.snap.load_particle_para["gas_fields"] = ["Density", "Masses"]
+        with patch.object(TNGsimulation, "getSnapOffsets", return_value=offsets), \
+             patch.object(TNGsimulation, "loadSingle", return_value={"GroupOrigHaloID": 91}), \
+             patch.object(TNGsimulation, "loadOriginalZoom", side_effect=read) as zoom:
+            obj = self.snap.load_particle(3, groupType="Zoom", decorate=False, order="gas,dm,star,bh")
+        self.assertEqual(zoom.call_count, 4)
+        self.assertEqual([f.name for f in obj.families()], ["gas", "dm", "star", "bh"])
+        for name, (pt, count) in families.items():
+            family = obj[get_family(name)]
+            self.assertEqual(len(family), count)
+            np.testing.assert_array_equal(family["iord"], self.samples[pt]["ParticleIDs"][:count])
+            np.testing.assert_array_equal(family["ZoomID"], 3)
+            np.testing.assert_array_equal(family["HaloID"], -1)
+            self.assertEqual(family["ZoomID"].dtype, np.int32)
+        np.testing.assert_allclose(obj.dm["mass"], self.dm_mass)
+        self.assertEqual(obj.gas["rho"].units, snapshot_units("Density"))
+        self.assertEqual(set(self.snap.load_particle_para["dm_fields"]),
+                         set(self.snap.load_particle_para["Basefields"]))
+        self.assertIs(obj.properties["Mdm"].sim, obj)

@@ -15,3 +15,7 @@ Build read-only tables once in TNGunits. Copy compound units on lookup and retai
 ## 004 — Publish complete cache resources
 
 Use one lock-and-recheck protocol for JSON, HDF5 columns and SQLite initialization. Leave readers lock-free on hits. Check online access before creating anything for an uncached remote request. Close and validate staged files before replacing the destination. Keep row updates transactional in ParticleRowCache because these update a live database.
+
+## 005 — Bind catalogue behavior to views and read schemas as metadata
+
+_CatalogueViews owns membership, staleness and aggregation. _CataloguedHalo owns one catalogue row. Subhalo matching and ancestor scope remain specific to subhalos. Star_birth keeps Basehalo without a catalogue loader. Local discovery reads group names in shard order instead of assuming a second row and valid particle offsets. Full local rows require known units. Snapshot column queries also allow unknown fields and counts.
