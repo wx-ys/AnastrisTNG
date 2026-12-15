@@ -23,3 +23,7 @@ _CatalogueViews owns membership, staleness and aggregation. _CataloguedHalo owns
 ## 006 — Use one epoch conversion for SubLink results
 
 Parse a and h as unit tokens and apply one scalar or a scale per branch row. Preserve the multiplication order of scalar conversions and native dtypes when no conversion applies. Both Snapshot and standalone functions share immutable field defaults.
+
+## 007 — Keep named derived arrays
+
+Keep public functions and pynbody decorators visible to introspection. Use a single magnitude lookup with the historical retry, and a single luminosity formula with per-band solar magnitudes. Dynamic generation would hide the names and docstrings.
