@@ -80,3 +80,5 @@ The 14 first-party Python files form an acyclic graph. The other two package tre
 27. Removed the two-phase local context setup and migrated both callers. Checked independent key lists, late families, masked reads, interrupted fetches and physical units.
 
 28. Reproduced an empty result for an iterator of valid field names. Checked first-occurrence order, duplicate names and invalid entries.
+
+29. Removed duplicate lazy forwarding and local index initialization. Verified standalone and merged snapshots, retry, unit conversion, API and local zoom behavior.

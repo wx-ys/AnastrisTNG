@@ -115,3 +115,7 @@ A local reader now receives an ordered HDF5 key sequence at construction. It der
 ## 029 — Consume field iterables once
 
 Validate each name before adding it to an ordered set of keys. A separate validation pass exhausted generators and dropped their columns.
+
+## 030 — Reuse the pynbody hooks for every lazy snapshot
+
+Snapshot and standalone selections both delegate to an owned lazy context. Inherit the two identical pynbody hooks from _LazySnap, keeping _TNGSimSnap for eager zooms. Per-source contexts decide how to read actual rows.

@@ -23,7 +23,7 @@ from .TNGgroupcat import (
 )
 from .TNGhalo import Halo, Halos
 from .TNGload import (
-    _CATALOG, _PART_TYPE, _PARTICLE_ORDER, _TNGSimSnap, _ZOOM_PART_TYPE, particle_id_dtype,
+    _CATALOG, _LazySnap, _PART_TYPE, _PARTICLE_ORDER, _TNGSimSnap, _ZOOM_PART_TYPE, particle_id_dtype,
 )
 from .TNGmergertree import _GALAXY_FIELDS, _MERGER_FIELDS, galaxy_evolution, halo_evolution, merger_history
 from .TNGsnapshot import _apply_rotation, _center, _vel_center, _wrap_if_needed
@@ -51,7 +51,7 @@ from .Anatools import MoI_shape, fit_krotmax
 _BASE_FIELDS = ("Coordinates", "Velocities", "Masses", "ParticleIDs")
 
 
-class Snapshot(_TNGSimSnap):
+class Snapshot(_LazySnap):
     """
     This class represents a snapshot of simulated cosmological data, containing information about
     the snapshot itself, as well as data on halos and subhalos.
@@ -188,7 +188,6 @@ class Snapshot(_TNGSimSnap):
         except (OSError, KeyError, IndexError, ValueError):
             # Allow partial local outputs without usable group offsets.
             offsets = None
-        self._loaded_index = {f: np.empty(0, dtype=np.int64) for f in ("dm", "gas", "star", "bh")}
         self._lazy_ctx = _LazyCtx(self, base, snap, offsets, fields)
 
     @staticmethod
@@ -439,12 +438,6 @@ class Snapshot(_TNGSimSnap):
             print('are not in the coordinate system in the original box.')
             print('New particles can not be loaded')
 
-    def loadable_keys(self, fam=None):
-        return self._lazy_ctx.loadable_keys(fam)
-
-    def _load_array(self, name, fam=None):
-        self._lazy_ctx.load_array(name, fam)
-
     def read_particle_field(self, ID, family, field, groupType="Subhalo"):
         """Read an independent column in snapshot units, e.g. (12, "star", "mass").
 
@@ -580,7 +573,6 @@ class Snapshot(_TNGSimSnap):
         return f
 
     def _read_particle_fields(self, ID, groupType, families, order):
-        from .TNGload import _LazySnap
         fields = {fam: list(dict.fromkeys(self.load_particle_para['Basefields'] +
                                           self.load_particle_para[fam + '_fields']))
                   for fam in families}

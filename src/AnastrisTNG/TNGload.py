@@ -242,7 +242,7 @@ class _TNGSimSnap(SimSnap):
 
 
 class _LazySnap(_TNGSimSnap):
-    """A lightweight SimSnap that lazily reads particle fields from the TNG file."""
+    """Common pynbody field hooks for standalone and merged TNG snapshots."""
 
     def __init__(self):
         super().__init__()
