@@ -39,3 +39,7 @@ Select each family through pynbody, then read its FoF and outer-fuzz data with t
 ## 010 — Keep one runtime dependency list
 
 Setuptools reads requirements.txt through dynamic metadata. This keeps pip -r and wheel dependencies aligned. The build backend minimum is 62.6.0. Keep the requirements file explicit in the source manifest for older backends. Include the two bundled libraries' actual license paths. Retain existing project license metadata pending a Python 3.8 support decision.
+
+## 011 — Match IDs within the column's integer domain
+
+Both sequential and process workers restrict sorted integer queries before comparing values. Remote scans retain range caching and local scans keep their file tasks. Mixed integer shards must not promote IDs to float. Preserve the historical tracer output dtype when all values fit. Otherwise keep the exact column representation, using Python integers only when no native type covers both signs and magnitudes.

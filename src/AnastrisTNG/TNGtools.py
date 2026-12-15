@@ -840,15 +840,75 @@ class IDFinder:
         return {field: np.array([]) for field in return_fields}
 
     @staticmethod
+    def _outside_integer_range(values, dtype):
+        """Check only extrema that could overflow the destination integer type."""
+        if not values.size or values.dtype.kind not in "iu":
+            return False
+        source, target = np.iinfo(values.dtype), np.iinfo(dtype)
+        return ((source.min < target.min and int(values.min()) < target.min)
+                or (source.max > target.max and int(values.max()) > target.max))
+
+    @staticmethod
     def _merge_chunks(
-        chunks: Dict[str, List[np.ndarray]], 
-        return_fields: List[str]
-        ) -> Dict[str, np.ndarray]:
-        """Merge lists of arrays from multiple chunks into single arrays for each field."""
-        return {
-            field: np.concatenate(chunks[field]) if chunks[field] else np.array([])
-            for field in return_fields
-        }
+        chunks: Dict[str, List[np.ndarray]],
+        return_fields: List[str],
+    ) -> Dict[str, np.ndarray]:
+        """Merge matches without promoting mixed integer shards to float64."""
+        from .TNGload import particle_id_dtype as _particle_id_dtype
+
+        result = {}
+        for field in return_fields:
+            parts = chunks[field]
+            if not parts:
+                result[field] = np.array([])
+            elif {part.dtype.kind for part in parts} == {"i", "u"}:
+                dtype = _particle_id_dtype(parts)
+                # Arbitrary lookup columns can contain signed sentinels. No
+                # native integer can hold both a negative ID and one >= 2**63.
+                if dtype == np.uint64 and any(IDFinder._outside_integer_range(part, dtype) for part in parts):
+                    wide = any(IDFinder._outside_integer_range(part, np.int64) for part in parts)
+                    dtype = object if wide else np.int64
+                result[field] = np.concatenate(parts, dtype=dtype, casting="unsafe")
+            else:
+                result[field] = np.concatenate(parts)
+        return result
+
+    @staticmethod
+    def _integer_ids(ids):
+        return ids.dtype.kind in "iu" or (
+            ids.dtype.kind == "O" and all(isinstance(i, (int, np.integer)) for i in ids)
+        )
+
+    @staticmethod
+    def _ids_for_column(ids, dtype):
+        """Restrict sorted integer queries to the column's domain before casting."""
+        if ids.dtype == dtype:
+            return ids
+        bounds = np.iinfo(dtype)
+        if ids.dtype.kind == "O":
+            return np.array([int(i) for i in ids if bounds.min <= int(i) <= bounds.max], dtype=dtype)
+        # Search in the input dtype. Comparing int64 with uint64 via float64
+        # would discard the low bits of adjacent large IDs.
+        source = np.iinfo(ids.dtype)
+        first, last = 0, len(ids)
+        if bounds.min > source.min:
+            first = np.searchsorted(ids, ids.dtype.type(bounds.min))
+        if bounds.max < source.max:
+            last = np.searchsorted(ids, ids.dtype.type(bounds.max), side="right")
+        return ids[first:last].astype(dtype, copy=False)
+
+    @staticmethod
+    def _match_ids(values, wanted):
+        """Match a block in scan order, including repeated rows for each requested ID."""
+        if not wanted.size:
+            return np.zeros_like(values, dtype=bool)
+        if wanted.size == 1 and wanted.dtype == values.dtype:
+            return values == wanted[0]
+        indices = np.searchsorted(wanted, values)
+        valid = indices < wanted.size
+        mask = np.zeros_like(values, dtype=bool)
+        mask[valid] = wanted[indices[valid]] == values[valid]
+        return mask
 
     @staticmethod
     def _validate_fields_in_file(
@@ -899,11 +959,9 @@ class IDFinder:
                 IDFinder._validate_fields_in_file(f, id_field, return_fields)
 
                 key_arr = f[id_field][start:end]
-                #mask = np.isin(key_arr, findID)
-                idx = np.searchsorted(findID, key_arr)
-                valid = idx < findID.size
-                mask = np.zeros_like(key_arr, dtype=bool)
-                mask[valid] = findID[idx[valid]] == key_arr[valid]
+                if key_arr.dtype.kind in "iu" and IDFinder._integer_ids(findID):
+                    findID = IDFinder._ids_for_column(findID, key_arr.dtype)
+                mask = IDFinder._match_ids(key_arr, findID)
 
                 if mask.any():
                     for field in return_fields:
@@ -1143,9 +1201,7 @@ class IDFinder:
         return pieces[0] if len(pieces) == 1 else np.concatenate(pieces)
 
     def _find_remote(self, ids, id_field, fields, stop_target, block_rows, progress):
-        if ids.dtype.kind not in "iu" and not (
-            ids.dtype.kind == "O" and all(isinstance(i, (int, np.integer)) for i in ids)
-        ):
+        if not self._integer_ids(ids):
             raise ValueError("Remote IDFinder requires integer IDs")
         chunks = {name: [] for name in fields}
         matched = 0
@@ -1170,22 +1226,9 @@ class IDFinder:
                     if pt is not None and len(key) != file["Header"].attrs["NumPart_ThisFile"][pt]:
                         raise ValueError(f"Unexpected row count for {id_field} in chunk {chunk}")
 
-                    # Compare integers in the column's domain. A signed/unsigned
-                    # comparison via float64 loses precision for adjacent large IDs.
-                    bounds = np.iinfo(key.dtype)
-                    if ids.dtype.kind == "O":
-                        wanted = np.array([int(i) for i in ids if bounds.min <= int(i) <= bounds.max],
-                                          dtype=key.dtype)
-                    else:
-                        source_bounds = np.iinfo(ids.dtype)
-                        wanted = ids
-                        if bounds.min > source_bounds.min:
-                            wanted = wanted[wanted >= ids.dtype.type(bounds.min)]
-                        if bounds.max < source_bounds.max:
-                            wanted = wanted[wanted <= ids.dtype.type(bounds.max)]
-                        wanted = wanted.astype(key.dtype, copy=False)
                     if not len(key):
                         continue
+                    wanted = self._ids_for_column(ids, key.dtype)
                     partner = None
                     if id_field in tracer_pair and tracer_pair.issubset(fields):
                         partner, = tracer_pair - {id_field}
@@ -1197,7 +1240,7 @@ class IDFinder:
                         if stop_target and matched >= stop_target:
                             bar.update(end - start)
                             continue
-                        rows = np.flatnonzero(np.isin(values, wanted))
+                        rows = np.flatnonzero(self._match_ids(values, wanted))
                         if len(rows):
                             for name in fields:
                                 if name == id_field:
@@ -1309,6 +1352,9 @@ class IDFinder:
         -------
         dict
             ``{'ParentID': np.ndarray, 'TracerID': np.ndarray}``
+            Local results use the platform integer type and remote results
+            use uint64. If a column would overflow, it keeps its exact input
+            type, including Python integers for mixed values beyond both ranges.
 
         Notes
         -----
@@ -1325,12 +1371,19 @@ class IDFinder:
         return_fields = [self.TRACER_PARENT_FIELD, self.TRACER_ID_FIELD]
         # istracerid=True is 1:1 -> safe to stop early (sequential only; NP>1 ignores it)
         raw = self.find(
-            findID, id_field, return_fields, 
+            findID, id_field, return_fields,
             stop_early=istracerid, NP=NP, max_rows_per_chunk=max_rows_per_chunk, progress=progress)
         dtype = np.uint64 if self._source is not None else int
+
+        def tracer_ids(field):
+            values = raw[field]
+            if values.dtype.kind == "O" or self._outside_integer_range(values, dtype):
+                return values
+            return values.astype(dtype, copy=False)
+
         return {
-            'ParentID': raw[self.TRACER_PARENT_FIELD].astype(dtype, copy=False),
-            'TracerID': raw[self.TRACER_ID_FIELD].astype(dtype, copy=False),
+            'ParentID': tracer_ids(self.TRACER_PARENT_FIELD),
+            'TracerID': tracer_ids(self.TRACER_ID_FIELD),
         }
 
 
