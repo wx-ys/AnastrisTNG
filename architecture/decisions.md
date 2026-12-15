@@ -11,3 +11,7 @@ Run offline tests on pull requests. Keep the manual installation matrix, authent
 ## 003 — Keep field schema lookups stateless
 
 Build read-only tables once in TNGunits. Copy compound units on lookup and retain the unitless singleton. Avoid caching returned mutable values. Keep different velocity conventions for particle, halo and subhalo fields.
+
+## 004 — Publish complete cache resources
+
+Use one lock-and-recheck protocol for JSON, HDF5 columns and SQLite initialization. Leave readers lock-free on hits. Check online access before creating anything for an uncached remote request. Close and validate staged files before replacing the destination. Keep row updates transactional in ParticleRowCache because these update a live database.

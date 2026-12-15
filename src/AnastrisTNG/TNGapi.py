@@ -549,10 +549,38 @@ def temporary_path(destination):
         path.unlink(missing_ok=True)
 
 
-def write_json(path, value):
+@contextmanager
+def _atomic_write(path):
+    """Publish a complete resource only after its writer has closed and validated it."""
     with temporary_path(path) as tmp:
-        tmp.write_text(json.dumps(value), encoding="utf8")
+        yield tmp
         os.replace(tmp, path)
+
+
+def write_json(path, value):
+    with _atomic_write(path) as tmp:
+        tmp.write_text(json.dumps(value), encoding="utf8")
+
+
+@contextmanager
+def _cache_miss(path, *, lock=None, check_access=None):
+    """Readers need no locks. A waiting writer must recheck after acquiring the lock."""
+    if path.is_file():
+        yield False
+        return
+    if check_access is not None:
+        check_access()  # An offline miss must leave no directories or lock files.
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with lock if lock is not None else _cache_lock(path):
+        yield not path.is_file()
+
+
+def _initialize_database(path, schema, *, lock=None):
+    with _cache_miss(path, lock=lock) as missing:
+        if missing:
+            # Close SQLite before publishing the file, including on Windows.
+            with _atomic_write(path) as tmp, closing(sqlite3.connect(tmp)) as db:
+                db.executescript(schema)
 
 
 def align_rows(ids, wanted):
@@ -720,16 +748,12 @@ class ApiSource:
 
     def _json(self, directory, filename, endpoint, resource, validate):
         path = directory / filename
-        if path.is_file():
-            return json.loads(path.read_text(encoding="utf8"))
-        self._check_online(resource)
-        directory.mkdir(parents=True, exist_ok=True)
-        with _cache_lock(path):
-            if path.is_file():
-                return json.loads(path.read_text(encoding="utf8"))
-            value = self._fetch_json(endpoint, resource, validate)
-            write_json(path, value)
-            return value
+        with _cache_miss(path, check_access=lambda: self._check_online(resource)) as missing:
+            if missing:
+                value = self._fetch_json(endpoint, resource, validate)
+                write_json(path, value)
+                return value
+        return json.loads(path.read_text(encoding="utf8"))
 
     def _fetch_json(self, endpoint, resource, validate, *, catalog_fallback=False):
         def read(response):
@@ -766,17 +790,12 @@ class ApiSource:
         if self.offline and not local:
             return
         path = self.root / "objects.sqlite3"
-        if not path.is_file():
-            self.root.mkdir(parents=True, exist_ok=True)
-            with _cache_lock(path):
-                if not path.is_file():
-                    with temporary_path(path) as tmp:
-                        with closing(sqlite3.connect(tmp)) as db, db:
-                            db.execute("""CREATE TABLE metadata (
-                                kind TEXT, number INTEGER, name TEXT, value BLOB NOT NULL,
-                                PRIMARY KEY (kind, number, name)
-                            ) WITHOUT ROWID""")
-                        os.replace(tmp, path)
+        _initialize_database(path, """
+            CREATE TABLE metadata (
+                kind TEXT, number INTEGER, name TEXT, value BLOB NOT NULL,
+                PRIMARY KEY (kind, number, name)
+            ) WITHOUT ROWID
+        """)
         with closing(sqlite3.connect(path, timeout=30)) as db, db:
             db.execute("INSERT OR IGNORE INTO metadata VALUES (?, ?, ?, ?)",
                        (kind, int(number), name, value))
@@ -867,16 +886,11 @@ class ApiSource:
     @contextmanager
     def _block_database(path, *, writable):
         lock = _cache_lock(path)
-        if writable and not path.is_file():
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with lock:
-                if not path.is_file():
-                    with temporary_path(path) as tmp:
-                        with closing(sqlite3.connect(tmp)) as db:
-                            db.execute("CREATE TABLE file_info (id INTEGER PRIMARY KEY, size INTEGER, validator TEXT)")
-                            db.execute("CREATE TABLE blocks (start INTEGER PRIMARY KEY, data BLOB NOT NULL)")
-                            db.commit()
-                        os.replace(tmp, path)
+        if writable:
+            _initialize_database(path, """
+                CREATE TABLE file_info (id INTEGER PRIMARY KEY, size INTEGER, validator TEXT);
+                CREATE TABLE blocks (start INTEGER PRIMARY KEY, data BLOB NOT NULL);
+            """, lock=lock)
         uri = path.resolve().as_uri() + ("?mode=rw" if writable else "?mode=ro")
         with closing(sqlite3.connect(uri, uri=True)) as db:
             yield db, lock
@@ -952,36 +966,35 @@ class ApiSource:
         return [chunk, int(number - starts[chunk])]
 
     def _layout(self, path, read):
-        if not path.is_file():
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with _cache_lock(path):
-                if not path.is_file():
-                    write_json(path, read())
+        with _cache_miss(path) as missing:
+            if missing:
+                write_json(path, read())
         return json.loads(path.read_text(encoding="utf8"))
 
     def _column_file(self, path, endpoint, dataset, count, *, raw=False):
         def validate(file):
             if dataset not in file or file[dataset].shape[:1] != (count,):
                 raise RemoteDataError(f"Missing or incomplete {dataset} in {path.name}")
-        if not path.is_file():
-            self._check_online(dataset)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with _cache_lock(path):
-                if not path.is_file():
-                    with temporary_path(path) as tmp:
-                        if raw:
-                            with self._raw_file(endpoint) as source, h5py.File(tmp, "w") as dest:
-                                validate(source)
-                                column = source[dataset]
-                                target = dest.create_dataset(dataset, shape=column.shape, dtype=column.dtype)
-                                step = max(1, (8 * 1024**2) // (column.dtype.itemsize * int(np.prod(column.shape[1:]))))
-                                for start in range(0, count, step):
-                                    target[start:start+step] = column[start:start+step]
-                        else:
-                            self._stream(endpoint, dataset, tmp)
-                        with h5py.File(tmp, "r") as file:
-                            validate(file)
-                        os.replace(tmp, path)
+
+        def copy_column(tmp):
+            with self._raw_file(endpoint) as source, h5py.File(tmp, "w") as dest:
+                validate(source)
+                column = source[dataset]
+                target = dest.create_dataset(dataset, shape=column.shape, dtype=column.dtype)
+                row_bytes = column.dtype.itemsize * int(np.prod(column.shape[1:]))
+                step = max(1, (8 * 1024**2) // row_bytes)
+                for start in range(0, count, step):
+                    target[start:start+step] = column[start:start+step]
+
+        with _cache_miss(path, check_access=lambda: self._check_online(dataset)) as missing:
+            if missing:
+                with _atomic_write(path) as tmp:
+                    if raw:
+                        copy_column(tmp)
+                    else:
+                        self._stream(endpoint, dataset, tmp)
+                    with h5py.File(tmp, "r") as file:
+                        validate(file)
         with h5py.File(path, "r") as file:
             validate(file)
             return file[dataset][:]
