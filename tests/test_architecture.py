@@ -22,7 +22,8 @@ def dependencies(tree):
                 yield name.split(".")[0]
             elif node.level or name == "AnastrisTNG":
                 for alias in node.names:
-                    yield alias.name
+                    is_module = (SOURCE / (alias.name + ".py")).is_file() or (SOURCE / alias.name).is_dir()
+                    yield alias.name if is_module else "__init__"
             elif name.startswith("AnastrisTNG."):
                 yield name.split(".")[1]
 
@@ -58,3 +59,37 @@ class ArchitectureTest(unittest.TestCase):
         for module in ("TNGload", "TNGgroupcat", "TNGsnapshot", "TNGmergertree"):
             with self.subTest(module=module):
                 self.assertFalse(self.graph[module] & {"TNGapi", "TNGsimulation", "_progress"})
+
+    def test_no_implicit_exports_or_mutable_argument_defaults(self):
+        for module, tree in self.trees.items():
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom):
+                    self.assertFalse(any(alias.name == "*" for alias in node.names),
+                                     f"{module}:{node.lineno} imports *")
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+                    for arg in node.args.defaults + node.args.kw_defaults:
+                        self.assertNotIsInstance(arg, (ast.Dict, ast.List, ast.Set),
+                                                 f"{module}:{node.lineno} has a mutable default")
+
+    def test_public_entry_points_have_one_owner(self):
+        import AnastrisTNG as package
+
+        for module, names in (
+            (package.TNGsimulation, ("Snapshot",)),
+            (package.TNGhalo, ("Halo", "Halos")),
+            (package.TNGsubhalo, ("Subhalo", "Subhalos")),
+            (package.TNGtools, ("IDFinder", "find_by_id", "findtracer", "profile", "Profile_1D")),
+            (package.TNGmergertree, ("merger_history", "galaxy_evolution", "halo_evolution")),
+            (package.Anatools, ("Orbit", "MoI_shape", "ang_mom")),
+            (package.TNGunits, ("snapshot_units", "groupcat_units", "RUN_DEFAULTS")),
+        ):
+            for name in names:
+                with self.subTest(name=name):
+                    self.assertIs(getattr(package, name), getattr(module, name))
+
+    def test_internal_modules_cannot_import_through_the_package(self):
+        for name, edges in self.graph.items():
+            self.assertNotIn("__init__", edges, name)
+        for statement in ("from AnastrisTNG import Snapshot", "from . import Snapshot",
+                          "import AnastrisTNG as tng", "from AnastrisTNG import *"):
+            self.assertEqual(set(dependencies(ast.parse(statement))), {"__init__"})

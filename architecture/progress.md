@@ -52,3 +52,5 @@ The 14 first-party Python files form an acyclic graph. The other two package tre
 13. One-group HDF5 catalogues reproduced a None offset failure on a late gas read. Verified the fix with the new one-group fixture, existing metadata, masked-merge, late-unit and partial-output checks.
 
 14. A range crossing 2^63 selected nine candidates instead of two in the local reader. Added coverage for this boundary, mixed boolean queries and block transitions. Rechecked local workers and remote mirrors.
+
+15. Compared all non-private symbols in eight namespaces to a separate import of 6b61224. The package retains all 183 baseline names. Added owner checks for common notebook entry points and verified detection of package-level back edges.

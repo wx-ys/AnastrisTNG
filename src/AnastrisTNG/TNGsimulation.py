@@ -3,34 +3,47 @@ Load illustrisTNG data and process it.
 '''
 
 from copy import deepcopy
-from typing import Sequence as _Sequence
+from typing import List, Sequence as _Sequence
 
-from pynbody.snapshot import SimSnap, new
-from pynbody import filt
 import h5py
+import numpy as np
+from pynbody import filt, units
+from pynbody.analysis.angmom import calc_faceon_matrix
+from pynbody.array import SimArray
+from pynbody.family import get_family
+from pynbody.simdict import SimDict
+from pynbody.snapshot import SimSnap, new
 
-from AnastrisTNG.illustris_python.snapshot import (
-    getSnapOffsets,
-    loadSubset,
-    loadSubhalo,
-    snapPath,
-    loadOriginalZoom
-)
-from AnastrisTNG.TNGsnapshot import *
-from .TNGsnapshot import _center, _vel_center
 from ._gravity import cal_acceleration as _cal_acceleration, cal_potential as _cal_potential
-from AnastrisTNG.TNGunits import *
-from AnastrisTNG.TNGmergertree import *
-from .TNGmergertree import _GALAXY_FIELDS, _MERGER_FIELDS
-from AnastrisTNG.Anatools import ang_mom
-from AnastrisTNG.TNGload import _TNGSimSnap, particle_id_dtype
-from AnastrisTNG.TNGsubhalo import Subhalos, Subhalo
-from AnastrisTNG.TNGhalo import Halos, Halo
-from AnastrisTNG.TNGgroupcat import (
-    get_groupcatalogs_pa as _catalog_fields, get_eps_Mdm, get_parttype, haloproperties, halosproperty, loadSingle, local_snapshot_header,
-    simsnap_cover, simsnap_merge, subhaloproperties, subhalosproperty,
+from .Anatools import ang_mom
+from .illustris_python.snapshot import getSnapOffsets, loadOriginalZoom, loadSubhalo, loadSubset, snapPath
+from .TNGgroupcat import (
+    get_groupcatalogs_pa as _catalog_fields, get_eps_Mdm, get_parttype, haloproperties, halosproperty,
+    loadSingle, local_snapshot_header, simsnap_cover, simsnap_merge, subhaloproperties, subhalosproperty,
 )
-from AnastrisTNG.pytreegrav import Accel, Potential, PotentialTarget, AccelTarget
+from .TNGhalo import Halo, Halos
+from .TNGload import _TNGSimSnap, particle_id_dtype
+from .TNGmergertree import _GALAXY_FIELDS, _MERGER_FIELDS, galaxy_evolution, halo_evolution, merger_history
+from .TNGsnapshot import _center, _vel_center
+from .TNGsubhalo import Subhalo, Subhalos
+from .TNGunits import groupcat_units, parameter_all_Description, snapshot_pa_name, snapshot_units
+
+from .pytreegrav import Accel, AccelTarget, Potential, PotentialTarget
+# Preserve historical direct imports from TNGsimulation, including derived fields.
+from .TNGsnapshot import (
+    B_lum, B_mag, Basehalo, Halpha, K_lum, K_mag, MutableMapping, SubSnap, U_lum, U_mag, V_lum,
+    V_mag, XH, acc, age, be, c_n_sq, c_s, circularity, config, cosmology, cs, derived_array, em,
+    filepath, g_lum, g_mag, get_t, gravity_parallel, i_lum, i_mag, jc, jx, jy, mH2, mH2_BR06,
+    mH2_GK11, mH2_KMT13, mH2_SH03, mHI, mHI_BR06, mHI_GK11, mHI_KMT13, mHI_SH03, metals, mu, nH,
+    ne, p, phi, r_lum, r_mag, read_Snap_properties, rho_crit, t, tLB, temp, tform, z_lum, z_mag,
+)
+from .TNGunits import (
+    NamedTuple, NotneedtransGCPa, RUN_DEFAULTS, RunDefaults, UnitComvingLength, UnitLength,
+    UnitMass, UnitMassdTime, UnitNo, UnitPressure, UnitVel, halo_pa_name, illustrisTNGruns,
+    subhalo_pa_name,
+)
+from .TNGmergertree import Fraction, loadHeader, loadTree, lru_cache, maxPastMass
+from .Anatools import MoI_shape, fit_krotmax
 
 
 _BASE_FIELDS = ("Coordinates", "Velocities", "Masses", "ParticleIDs")

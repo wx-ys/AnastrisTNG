@@ -19,7 +19,10 @@ from pynbody import units, filt
 from pynbody.array import SimArray
 from pynbody.analysis.profile import Profile 
 
-from AnastrisTNG.illustris_python.snapshot import *
+from .illustris_python.snapshot import (
+    gcPath, getNumPart, getSnapOffsets, isfile, loadHalo, loadOriginalZoom, loadSingle,
+    loadSubhalo, loadSubset, offsetPath, partTypeNum, print_function, six, snapPath,
+)
 from AnastrisTNG.Anatools import Orbit
 from AnastrisTNG.pytreegrav import PotentialTarget, AccelTarget
 from AnastrisTNG.TNGsnapshot import Basehalo

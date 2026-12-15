@@ -59,3 +59,7 @@ Read each family group once and derive the existing description, lookup and memb
 ## 015 — Bound matching scratch space
 
 Limit binary-search temporary arrays to 65,536 rows, independently of I/O chunk size. Recover Python range integers before NumPy can merge adjacent large IDs. This preserves source ordering, early stops and the single-element fast path.
+
+## 016 — Make the existing import surface explicit
+
+Keep named exports including historical imported symbols. Resolve foundational imports directly, with the legacy names grouped separately. A wildcard in an implementation module silently enlarged the package interface whenever a contributor added an import. Reject first-party wildcard imports, reverse dependencies on the package facade and mutable argument defaults. Leave bundled library code unchanged.
