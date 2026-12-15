@@ -95,3 +95,19 @@ The first-party package now has 15 modules with 36 internal import edges and 10 
 32. Reproduced unit loss in gas and mixed DM/gas selections when an unselected black hole family defined rho. Verified column values and units and checked that treating ambiguity warnings as errors leaves no partial array.
 
 33. Checked the ownership table against the AST graph for all 15 modules and 46 dependencies, matched all maintained test files to their responsibilities, and verified the contributor links in both languages.
+
+34. Verified source and installed package behavior, the original import surface, artifact contents and the final dependency graph. See the results below.
+
+## Verification on 2026-12-15
+
+The last source change was 032a4f8. The package build included the contributor guide links in 0ac410d. The verification record itself only changes these architecture documents.
+
+| Check | Evidence |
+| --- | --- |
+| Source checkout | 199 tests, 190 passed, 9 skipped, no failures. Installed metadata is intentionally skipped on a source import. |
+| Clean archive and wheel | Exported Git HEAD at 0ac410d, built sdist then wheel offline, installed into a temporary target with no dependency changes and verified the imported path. 199 tests, 191 passed, 8 skipped, no failures. |
+| Distribution | Both archives contain all package Python files and both bundled licenses. Installed version and all 11 dependency entries matched. The eight compared namespaces preserve every baseline name, including 183 at package level. |
+| Static checks | Source and tests parsed with the Python 3.8 grammar. Checked workflow YAML and the manual matrix definition. Git diff whitespace check passed. |
+| Review | Independent reviews covered the catalogue, storage, lazy reads and scientific paths. The last alias issue was reproduced with both standalone and merged selections before checking the final source and wheel. |
+
+The eight external comparisons need credentials or reference data. They were skipped in both final runs. Hosted CI and the full runtime matrix were not run locally. A grammar check cannot establish runtime support for older versions. The local suite used the baseline scientific environment. The build used setuptools 84.2.1 and a temporary copy of the locally installed wheel 0.45.1. No live service, persistent user cache or production data was required.

@@ -131,3 +131,9 @@ A custom black hole field called rho can shadow the gas Density alias and trigge
 ## 033 — Resolve whole-snapshot aliases against selected rows
 
 Keep the ordered HDF5 column per family for each alias. Only families with rows can determine a global column if a match exists. Re-evaluate this after merges. If two selected families map an alias to different columns, warn before allocating and preserve the previous global precedence. A choice to reject such reads or assign physical equivalence needs a separate data contract.
+
+## 034 — Retain source-specific adapters and the existing public surface
+
+Snapshot owns the merge lifecycle and delegates acquisition to the selected source. ApiSource coordinates retries, partial mirrors and offline fallbacks, with _RangeFile handling byte reads and ParticleRowCache handling row transactions. Keeping those operations behind their existing interfaces avoids passing credentials, recovery rules and active selection state through another public layer. Local file rows and remote object tokens still have different meanings. Revisit the split if another source requires a new acquisition contract.
+
+The notebook-facing exports remain explicit, including legacy aliases used for compatibility. Remove a name only after a deprecation decision. Neither bundled library was changed.
