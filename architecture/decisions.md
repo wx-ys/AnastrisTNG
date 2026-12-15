@@ -43,3 +43,7 @@ Setuptools reads requirements.txt through dynamic metadata. This keeps pip -r an
 ## 011 — Match IDs within the column's integer domain
 
 Both sequential and process workers restrict sorted integer queries before comparing values. Remote scans retain range caching and local scans keep their file tasks. Mixed integer shards must not promote IDs to float. Preserve the historical tracer output dtype when all values fit. Otherwise keep the exact column representation, using Python integers only when no native type covers both signs and magnitudes.
+
+## 012 — Replace family layout together with arrays
+
+A cover replaces all rows. Clear the old global and family-only keys while their slices are still valid. Copy the complete incoming slice map, invalidate the cached family index and own independent row indices. Checking only nonempty incoming families left stale slices when one disappeared.

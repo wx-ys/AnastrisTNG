@@ -29,53 +29,25 @@ def simsnap_cover(f1, f2):
     f2 : simsnap
         The source simsnap providing the data.
     """
-    for i in f1:
-        del f1[i]
+    # A family can disappear entirely when replacing a selection. Clear its
+    # arrays before changing the slices, including fields unique to that family.
+    for key in f1.keys() + f1.family_keys():
+        del f1[key]
     f1._num_particles = len(f2)
-    if len(f2.dm) > 0:
-        f1._family_slice[family.get_family('dm')] = f2._family_slice[
-            family.get_family('dm')
-        ]
-        for i in f1.dm:
-            del f1.dm[i]
-    if len(f2.s) > 0:
-        f1._family_slice[family.get_family('star')] = f2._family_slice[
-            family.get_family('star')
-        ]
-        for i in f1.s:
-            del f1.s[i]
-    if len(f2.g) > 0:
-        f1._family_slice[family.get_family('gas')] = f2._family_slice[
-            family.get_family('gas')
-        ]
-        for i in f1.g:
-            del f1.g[i]
-    if len(f2.bh) > 0:
-        f1._family_slice[family.get_family('bh')] = f2._family_slice[
-            family.get_family('bh')
-        ]
-        for i in f1.bh:
-            del f1.bh[i]
-
+    f1._family_slice = f2._family_slice.copy()
+    if hasattr(f1, "_family_index_cached"):
+        del f1._family_index_cached
     f1._create_arrays(["pos", "vel"], 3)
     f1._create_arrays(["mass"], 1)
     f1._decorate()
-    if len(f1.dm) > 0:
-        for i in f2.dm:
-            f1.dm[i] = f2.dm[i]
-    if len(f1.s) > 0:
-        for i in f2.s:
-            f1.s[i] = f2.s[i]
-    if len(f1.g) > 0:
-        for i in f2.g:
-            f1.g[i] = f2.g[i]
-    if len(f1.bh) > 0:
-        for i in f2.bh:
-            f1.bh[i] = f2.bh[i]
+    for fam in f2.families():
+        source, target = f2[fam], f1[fam]
+        for key in source:
+            target[key] = source[key]
 
-    # ---- 覆盖后同步 lazy 索引 ----
-    f1._loaded_index = {fam: np.array(v, dtype=np.int64).copy()
-                        for fam, v in (getattr(f2, '_loaded_index', {}) or {}).items()}
+    indices = getattr(f2, "_loaded_index", None) or {}
+    f1._loaded_index = {fam: np.array(rows, dtype=np.int64, copy=True)
+                        for fam, rows in indices.items()}
 
 
 def simsnap_merge(f1, f2):

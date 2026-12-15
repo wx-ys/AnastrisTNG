@@ -44,3 +44,5 @@ The 14 first-party Python files form an acyclic graph. The other two package tre
 9. Built baseline and updated wheels from source archives. All 11 requirements and Python support metadata matched. Both third-party licenses are present. Verified builds with setuptools 62.6.0 and 84.2.1 and checked the installed wheel. The newer backend warns about legacy license metadata.
 
 10. Reproduced false negatives for adjacent IDs above 2^53 and wraparound in tracer outputs. Eight focused tests cover offline mirrors, both signedness directions, mixed shards, multiprocessing, representable legacy dtypes and reverse lookup.
+
+11. Reproduced a broadcast error when a mixed DM and gas snapshot became gas-only. Added disappearing-family and row-ownership tests and exercised masked host replacement.
