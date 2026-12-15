@@ -31,7 +31,7 @@ from .illustris_python.snapshot import getSnapOffsets, snapPath
 from pynbody.array import SimArray
 from pynbody.family import get_family
 
-from .TNGunits import groupcat_units, parameter_all_Description, snapshot_pa_name, snapshot_units
+from .TNGunits import RUN_DEFAULTS as _RUN_DEFAULTS, groupcat_units, parameter_all_Description, snapshot_pa_name, snapshot_units
 from .TNGgroupcat import _check_mirror_header, local_snapshot_header
 from .TNGload import concatenate_particle_arrays
 from .TNGparticlecache import ParticleRowCache, missing_rows
@@ -40,6 +40,7 @@ PART_TYPE = {"gas": 0, "dm": 1, "star": 4, "bh": 5}
 ZOOM_PART_TYPE = {**PART_TYPE, "dmlowres": 2, "tracer": 3}
 API_TYPE = {"gas": "gas", "dm": "dm", "star": "stars", "bh": "bhs"}
 CATALOG = {"Halo": "Group", "Subhalo": "Subhalo"}
+_SUPPORTED_RUNS = frozenset(_RUN_DEFAULTS)
 _CATALOG_RANGE_WORKERS = 3
 _CATALOG_RANGE_LIMIT = 1024**2
 _CATALOG_COUNTS_AND_INDICES = {"GroupFirstSub", "GroupLen", "GroupLenType", "GroupNsubs",
@@ -642,15 +643,19 @@ def _json_catalog_array(run, name, value, known_field):
 
 class ApiSource:
     def __init__(self, run, snap, cache_dir, local_dir, api_key, progress, offline):
-        self.original_illustris = re.fullmatch(r"Illustris-[1-3]", run) is not None
-        if not self.original_illustris and not re.fullmatch(r"TNG(?:50-[1-4]|100-[1-3]|300-[1-3]|-Cluster)", run):
+        if not isinstance(run, str):
+            raise TypeError("Expected a simulation name")
+        if run not in _SUPPORTED_RUNS:
             raise ValueError("Expected Illustris-1 through Illustris-3 or a supported full-physics TNG run")
+        self.original_illustris = run.startswith("Illustris-")
         last = 135 if self.original_illustris else 99
         if not isinstance(snap, (int, np.integer)) or not 0 <= snap <= last:
             raise ValueError(f"Expected a {run} snapshot number from 0 to {last}")
         validate_progress(progress)
         self.run, self.snap = run, int(snap)
         self.url = f"https://www.tng-project.org/api/{run}/snapshots/{snap}/"
+        if cache_dir is None:
+            cache_dir = Path.home() / ".cache" / "AnastrisTNG"
         self.root = Path(cache_dir).expanduser() / run / f"snap_{snap:03d}"
         self.local = os.fspath(Path(local_dir).expanduser()) if local_dir is not None else None
         self._local_header = local_snapshot_header(self.local, self.snap, expected_run=run) if self.local else {}

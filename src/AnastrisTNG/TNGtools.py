@@ -668,8 +668,6 @@ class IDFinder:
         """
         from .TNGapi import ApiSource
 
-        if cache_dir is None:
-            cache_dir = Path.home() / ".cache" / "AnastrisTNG"
         source = ApiSource(run, snap, cache_dir, local_dir, api_key, progress, offline)
         return cls(source.local or str(source.root), snap, _source=source)
 

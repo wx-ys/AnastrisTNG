@@ -71,3 +71,7 @@ With autocommit disabled, closing a connection rolls back uncommitted schema cha
 ## 018 — Construct profiles from the selection matrix
 
 The four projections differ by dimensions and a vertical cut. Gas is optional and each missing projection has a separate diagnostic. Keep the existing full-sample input for star-z until the scientific convention is confirmed. Do not intercept process cancellation.
+
+## 019 — Give ApiSource sole ownership of cache defaults
+
+Resolve the default directory at construction time, once for both public readers. Derive supported simulation names from the published run table and freeze the set for path validation. Limits for original Illustris and TNG remain distinct. Preserve credential priority and avoid creating directories at construction.

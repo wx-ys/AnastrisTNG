@@ -75,11 +75,8 @@ class Snapshot(_TNGSimSnap):
         Set TNG_API_KEY for uncached online reads.
         local_dir may point to an existing simulation output directory.
         """
-        from pathlib import Path
         from .TNGapi import ApiSource
 
-        if cache_dir is None:
-            cache_dir = Path.home() / ".cache" / "AnastrisTNG"
         source = ApiSource(run, snap, cache_dir, local_dir, api_key, progress, offline)
         return cls(source.local or str(source.root), snap, _source=source)
 

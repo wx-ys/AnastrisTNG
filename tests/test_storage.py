@@ -98,3 +98,29 @@ class StorageTest(unittest.TestCase):
             self.assertEqual(self.source._object_json("Halo", 3, "info"), {})
             with self.source._block_database(self.root / "range.sqlite3", writable=True) as (db, _):
                 self.assertEqual(db.execute("SELECT COUNT(*) FROM blocks").fetchone(), (0,))
+
+    def test_supported_runs_and_snapshot_limits(self):
+        from AnastrisTNG.TNGunits import RUN_DEFAULTS
+
+        for run in RUN_DEFAULTS:
+            with self.subTest(run=run):
+                last = 135 if run.startswith("Illustris-") else 99
+                source = ApiSource(run, last, self.root, None, None, False, True)
+                self.assertEqual(source.root, self.root / run / f"snap_{last:03d}")
+                with self.assertRaises(ValueError):
+                    ApiSource(run, last + 1, self.root, None, None, False, True)
+        for run in ("TNG50-5", "TNG50-1-Dark", "Illustris-4", "../TNG50-1"):
+            with self.assertRaises(ValueError):
+                ApiSource(run, 99, self.root, None, None, False, True)
+        self.assertFalse(self.root.exists())
+
+    def test_public_readers_share_default_cache_root(self):
+        from AnastrisTNG import IDFinder, Snapshot
+
+        for reader in (IDFinder, Snapshot):
+            with patch("pathlib.Path.home", return_value=self.root), \
+                    patch.object(reader, "__init__", return_value=None) as init:
+                reader.from_api("TNG50-1", 99, offline=True)
+            source = init.call_args.kwargs["_source"]
+            self.assertEqual(source.root, self.root / ".cache/AnastrisTNG/TNG50-1/snap_099")
+        self.assertFalse(self.root.exists())
