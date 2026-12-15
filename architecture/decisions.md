@@ -87,3 +87,7 @@ Resolve the available pynbody rotation method before invoking it. Never repeat a
 ## 022 — Acquire the particle writer lock in the intended transaction
 
 The row cache uses BEGIN IMMEDIATE to recheck coverage under a write lock. On interpreters with a configurable SQLite transaction mode, explicitly retain the previous connection behavior. Older versions continue using the original connect signature.
+
+## 023 — Propagate failures outside the actual fallback
+
+Resolve missing Snapshot attributes through properties only after AttributeError. A data-source failure or interrupt must remain visible. A pure velocity shift has no new position at which to sample gravity. Keep the existing reference position for actual position shifts.

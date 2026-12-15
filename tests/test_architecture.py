@@ -93,3 +93,9 @@ class ArchitectureTest(unittest.TestCase):
         for statement in ("from AnastrisTNG import Snapshot", "from . import Snapshot",
                           "import AnastrisTNG as tng", "from AnastrisTNG import *"):
             self.assertEqual(set(dependencies(ast.parse(statement))), {"__init__"})
+
+    def test_no_bare_exception_handlers(self):
+        for module, tree in self.trees.items():
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ExceptHandler):
+                    self.assertIsNotNone(node.type, f"{module}:{node.lineno} catches every exception")

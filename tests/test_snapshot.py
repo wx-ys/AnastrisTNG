@@ -117,3 +117,24 @@ class SnapshotTest(SnapshotFixture):
         snapshot = Snapshot(str(self.local), 99)
         halo = snapshot.load_particle(0, groupType="Halo", decorate=False)
         np.testing.assert_array_equal(halo.gas["rho"], self.samples[0]["Density"][:3])
+
+    def test_attribute_fallback_handles_only_missing_names(self):
+        self.assertEqual(self.snap.run, "TNG50-1")
+        with self.assertRaisesRegex(AttributeError, "unknown_property"):
+            self.snap.unknown_property
+        for error in (RuntimeError("source error"), KeyboardInterrupt()):
+            with patch.object(TNGsimulation.SimSnap, "__getattr__", side_effect=error):
+                with self.assertRaises(type(error)):
+                    self.snap.run
+
+    def test_velocity_shift_does_not_change_acceleration_or_resample_gravity(self):
+        self.snap.load_halo(0)
+        self.snap["acc"] = SimArray(np.ones((len(self.snap), 3)), "km s^-1 Gyr^-1")
+        before = self.snap["vel"].copy()
+        delta = SimArray([1., 2., 3.], before.units)
+        with patch.object(self.snap, "target_acceleration", side_effect=AssertionError("unexpected resampling")):
+            self.snap.shift(vel=delta)
+        np.testing.assert_allclose(self.snap["vel"], before - delta)
+        np.testing.assert_array_equal(self.snap["acc"], 1.)
+        np.testing.assert_allclose(self.snap.get_origin_inbox()[1], delta)
+        self.assertEqual(self.snap.status_loadPT, "locked")

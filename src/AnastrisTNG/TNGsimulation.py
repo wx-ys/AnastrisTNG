@@ -686,17 +686,12 @@ class Snapshot(_TNGSimSnap):
     def __getattr__(self, name):
         try:
             return super().__getattr__(name)
-        except:
+        except AttributeError:
             pass
-
         try:
             return self.properties[name]
-        except:
-            pass
-
-        raise AttributeError(
-            "%r object has no attribute %r" % (type(self).__name__, name)
-        )
+        except KeyError:
+            raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}") from None
 
     def __set_Snapshot_property(self, BasePath: str, Snap: int):
         """
@@ -757,7 +752,7 @@ class Snapshot(_TNGSimSnap):
             self.__phi.convert_units(self['phi'].units)
             self.__phi += phi
 
-        if 'acc' in self:
+        if pos is not None and 'acc' in self:
             theacc = self.target_acceleration(np.array([[0, 0, 0], pos]))[1]
             self['acc'] -= theacc
             self.__acc.convert_units(self['acc'].units)

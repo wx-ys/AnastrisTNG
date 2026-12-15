@@ -66,3 +66,5 @@ The 14 first-party Python files form an acyclic graph. The other two package tre
 20. Reproduced missing _transform on pynbody 2.8 and a double application after an exception. Seven tests cover ring orientation, boundary wrapping, reversible rotations, selection scope, historical return values and cancellation.
 
 21. Simulated a non-autocommit connection default and verified the explicit writer lock, rollback after later validation failure, concurrent overlap and damage repair.
+
+22. Reproduced suppressed runtime errors and an invalid gravity sample during a velocity-only shift. Added assertions for both, including the coordinate lock. The architecture test now rejects bare except handlers.
