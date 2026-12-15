@@ -138,3 +138,9 @@ class StorageTest(unittest.TestCase):
                 source.catalog("Halo", 0, field=field)
         self.assertEqual(source._field_names(["Group_Mass", "Foo2", "Group_Mass"]), ["Group_Mass", "Foo2"])
         self.assertFalse(self.root.exists())
+
+    def test_one_shot_field_iterables_are_validated_and_consumed_once(self):
+        fields = iter(["Coordinates", "ParticleIDs", "Coordinates"])
+        self.assertEqual(self.source._field_names(fields), ["Coordinates", "ParticleIDs"])
+        with self.assertRaisesRegex(ValueError, "Expected HDF5 field names"):
+            self.source._field_names(iter(["Coordinates", "Path/Name"]))

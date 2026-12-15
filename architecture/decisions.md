@@ -111,3 +111,7 @@ Catalogue and particle requests share object checks. Field readers share the HDF
 ## 028 — Bind local lazy metadata in a single operation
 
 A local reader now receives an ordered HDF5 key sequence at construction. It derives names from this single input for both the initial owner and later views. Remove the separate configuration setter and the second stored per-family list. Preserve row gathering, retry logic and API contexts.
+
+## 029 — Consume field iterables once
+
+Validate each name before adding it to an ordered set of keys. A separate validation pass exhausted generators and dropped their columns.

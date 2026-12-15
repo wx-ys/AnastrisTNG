@@ -78,3 +78,5 @@ The 14 first-party Python files form an acyclic graph. The other two package tre
 26. Exercised invalid kinds, IDs, field names, duplicate fields, late field access and offline failures. Verified validation precedes I/O.
 
 27. Removed the two-phase local context setup and migrated both callers. Checked independent key lists, late families, masked reads, interrupted fetches and physical units.
+
+28. Reproduced an empty result for an iterator of valid field names. Checked first-occurrence order, duplicate names and invalid entries.

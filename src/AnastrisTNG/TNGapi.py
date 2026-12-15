@@ -1016,9 +1016,12 @@ class ApiSource:
 
     @staticmethod
     def _field_names(fields):
-        if any(not ApiSource._valid_field_name(k) for k in fields):
-            raise ValueError("Expected HDF5 field names")
-        return list(dict.fromkeys(fields))
+        unique = {}
+        for name in fields:
+            if not ApiSource._valid_field_name(name):
+                raise ValueError("Expected HDF5 field names")
+            unique[name] = None
+        return list(unique)
 
     def catalog_columns(self, kind, fields):
         group = CATALOG[kind]
