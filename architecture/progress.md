@@ -38,3 +38,5 @@ The 14 first-party Python files form an acyclic graph. The other two package tre
 6. Consolidated photometry. Three tests cover all eight filters through direct calls and pynbody, supplied magnitudes, the retry and diagnostics.
 
 7. Reproduced a clear() on a child view removing the parent's loadable keys. The regression now passes, alongside alias and local masked-merge checks.
+
+8. Removed four per-family local zoom implementations and unreachable Halo branches. Verified all families, non-default order, original membership labels, custom gas fields, DM mass and the remote shared-chunk case.

@@ -536,127 +536,10 @@ class Snapshot(_TNGSimSnap):
         if self._source is not None and groupType not in ("Halo", "Subhalo", "Zoom"):
             raise ValueError("Expected Halo, Subhalo or Zoom")
         if groupType == 'Zoom' and self._source is None:
-            subset = getSnapOffsets(self.properties['filedir'], self.snapshot, ID, 'Group')
+            f = self._read_local_zoom(ID, kwargs.get("order", self.load_particle_para["particle_field"]))
+            self._bind_particle_properties(f, groupType, ID)
+            return Halo(f) if decorate else f
 
-            # identify original halo ID and corresponding index
-            halo = loadSingle(self.properties['filedir'], self.snapshot, haloID=ID,)
-            assert 'GroupOrigHaloID' in halo, 'Error: loadOriginalZoom() only for the TNG-Cluster simulation.'
-            orig_index = np.where(subset['HaloIDs'] == halo['GroupOrigHaloID'])[0][0]
-            
-            lenType = subset['GroupsTotalLengthByType'][orig_index, :] +subset['OuterFuzzTotalLengthByType'][orig_index, :]
-            order = kwargs.get('order', self.load_particle_para['particle_field'])
-            f = new(
-                dm=int(lenType[1]),
-                star=int(lenType[4]),
-                gas=int(lenType[0]),
-                bh=int(lenType[5]),
-                order=order,
-                class_=_TNGSimSnap,
-            )
-
-            for party in self.load_particle_para['particle_field'].split(","):
-                if len(f[get_family(party)]) > 0:
-                    if len(self.load_particle_para[party + '_fields']) > 0:
-                        self.load_particle_para[party + '_fields'] = list(
-                            set(
-                                self.load_particle_para[party + '_fields']
-                                + self.load_particle_para['Basefields']
-                            )
-                        )
-                    else:
-                        self.load_particle_para[party + '_fields'] = list.copy(
-                            self.load_particle_para['Basefields']
-                        )
-                    if party == 'dm':
-                        if 'Masses' in self.load_particle_para[party + '_fields']:
-                            self.load_particle_para[party + '_fields'].remove('Masses')
-                        loaddata = loadOriginalZoom(self.properties['filedir'], self.snapshot, ID, party, self.load_particle_para[party + '_fields'])
-                        for i in self.load_particle_para[party + '_fields']:
-                            f.dm[snapshot_pa_name(i)] = SimArray(
-                                loaddata[i], snapshot_units(i)
-                            )
-                        if 'Masses' in self.load_particle_para['Basefields']:
-                            f.dm['mass'] = self.properties['Mdm'].in_units(
-                                snapshot_units('Masses')
-                            ) * np.ones(len(f.dm))
-                            self.load_particle_para[party + '_fields'].append('Masses')
-                        f.dm[groupType + 'ID'] = SimArray(
-                            ID * np.ones(len(f.dm)).astype(np.int32)
-                        )
-                        if groupType == 'Halo':
-                            f.dm['SubhaloID'] = SimArray(
-                                -1 * np.ones(len(f.dm)).astype(np.int32)
-                            )
-                        else:
-                            f.dm['HaloID'] = SimArray(
-                                -1 * np.ones(len(f.dm)).astype(np.int32)
-                            )
-
-                    if party == 'star':
-                        loaddata = loadOriginalZoom(self.properties['filedir'], self.snapshot, ID, party, self.load_particle_para[party + '_fields'])
-                        for i in self.load_particle_para[party + '_fields']:
-                            f.s[snapshot_pa_name(i)] = SimArray(
-                                loaddata[i], snapshot_units(i)
-                            )
-                        f.s[groupType + 'ID'] = SimArray(
-                            ID * np.ones(len(f.s)).astype(np.int32)
-                        )
-                        if groupType == 'Halo':
-                            f.s['SubhaloID'] = SimArray(
-                                -1 * np.ones(len(f.s)).astype(np.int32)
-                            )
-                        else:
-                            f.s['HaloID'] = SimArray(
-                                -1 * np.ones(len(f.s)).astype(np.int32)
-                            )
-
-                    if party == 'gas':
-                        loaddata =loadOriginalZoom(self.properties['filedir'], self.snapshot, ID, party, self.load_particle_para[party + '_fields'])
-                        for i in self.load_particle_para[party + '_fields']:
-                            f.g[snapshot_pa_name(i)] = SimArray(
-                                loaddata[i], snapshot_units(i)
-                            )
-                        f.g[groupType + 'ID'] = SimArray(
-                            ID * np.ones(len(f.g)).astype(np.int32)
-                        )
-                        if groupType == 'Halo':
-                            f.g['SubhaloID'] = SimArray(
-                                -1 * np.ones(len(f.g)).astype(np.int32)
-                            )
-                        else:
-                            f.g['HaloID'] = SimArray(
-                                -1 * np.ones(len(f.g)).astype(np.int32)
-                            )
-
-                    if party == 'bh':
-                        loaddata = loadOriginalZoom(self.properties['filedir'], self.snapshot, ID, party, self.load_particle_para[party + '_fields'])
-                        for i in self.load_particle_para[party + '_fields']:
-                            f.bh[snapshot_pa_name(i)] = SimArray(
-                                loaddata[i], snapshot_units(i)
-                            )
-                        f.bh[groupType + 'ID'] = SimArray(
-                            ID * np.ones(len(f.bh)).astype(np.int32)
-                        )
-                        if groupType == 'Halo':
-                            f.bh['SubhaloID'] = SimArray(
-                                -1 * np.ones(len(f.bh)).astype(np.int32)
-                            )
-                        else:
-                            f.bh['HaloID'] = SimArray(
-                                -1 * np.ones(len(f.bh)).astype(np.int32)
-                            )
-                        
-            f.properties = deepcopy(self.properties)
-            for i in f.properties:
-                if isinstance(f.properties[i], SimArray):
-                    f.properties[i].sim = f
-            f._filename = self.filename + '_' + groupType + '_' + str(ID)
-            if decorate:
-                return Halo(f)
-            return f
-            
-            
-            
         families = self.load_particle_para['particle_field'].split(',')
         order = kwargs.get('order', ','.join(families))
         deferred = self._source is not None and (lazy or groupType == "Zoom")
@@ -666,11 +549,7 @@ class Snapshot(_TNGSimSnap):
         else:
             f = self._read_particle_fields(ID, groupType, families, order)
         f._source = self._source
-        f.properties = deepcopy(self.properties)
-        for value in f.properties.values():
-            if isinstance(value, SimArray):
-                value.sim = f
-        f._filename = self.filename + '_' + groupType + '_' + str(ID)
+        self._bind_particle_properties(f, groupType, ID)
         if deferred:
             base = self.load_particle_para['Basefields']
             explicit = [] if lazy and tuple(base) == _BASE_FIELDS else list(base)
@@ -681,6 +560,48 @@ class Snapshot(_TNGSimSnap):
             if groupType == 'Subhalo':
                 return Subhalo(f, defer_catalog=deferred)
             return Halo(f, defer_catalog=groupType == 'Zoom')
+        return f
+
+    def _bind_particle_properties(self, f, groupType, ID):
+        f.properties = deepcopy(self.properties)
+        for value in f.properties.values():
+            if isinstance(value, SimArray):
+                value.sim = f
+        f._filename = self.filename + '_' + groupType + '_' + str(ID)
+
+    def _read_local_zoom(self, ID, order):
+        """Load both FoF and outer-fuzz particles from one original TNG-Cluster zoom."""
+        from .illustris_python.util import partTypeNum
+
+        base = self.properties["filedir"]
+        offsets = getSnapOffsets(base, self.snapshot, ID, "Group")
+        halo = loadSingle(base, self.snapshot, haloID=ID)
+        if "GroupOrigHaloID" not in halo:
+            raise AssertionError("Error: loadOriginalZoom() only for the TNG-Cluster simulation.")
+        row = np.flatnonzero(offsets["HaloIDs"] == halo["GroupOrigHaloID"])[0]
+        lengths = offsets["GroupsTotalLengthByType"][row] + offsets["OuterFuzzTotalLengthByType"][row]
+        counts = {fam: int(lengths[partTypeNum(fam)]) for fam in ("dm", "star", "gas", "bh")}
+        f = new(order=order, class_=_TNGSimSnap, **counts)
+        params = self.load_particle_para
+        for family in params["particle_field"].split(","):
+            particles = f[get_family(family)]
+            if not len(particles):
+                continue
+            # The public configuration records the expanded fields after a zoom read.
+            key = family + "_fields"
+            fields = (list(set(params[key] + params["Basefields"])) if params[key]
+                      else params["Basefields"].copy())
+            params[key] = fields
+            if family == "dm" and "Masses" in fields:
+                fields.remove("Masses")
+            data = loadOriginalZoom(base, self.snapshot, ID, family, fields)
+            for name in fields:
+                particles[snapshot_pa_name(name)] = SimArray(data[name], snapshot_units(name))
+            if family == "dm" and "Masses" in params["Basefields"]:
+                particles["mass"] = self.properties["Mdm"].in_units(snapshot_units("Masses")) * np.ones(len(particles))
+                fields.append("Masses")
+            particles["ZoomID"] = SimArray(np.full(len(particles), ID, dtype=np.int32))
+            particles["HaloID"] = SimArray(np.full(len(particles), -1, dtype=np.int32))
         return f
 
     def _read_particle_fields(self, ID, groupType, families, order):

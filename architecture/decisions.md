@@ -31,3 +31,7 @@ Keep public functions and pynbody decorators visible to introspection. Use a sin
 ## 008 — Isolate public lists from shared lazy metadata
 
 Bound contexts intentionally reuse the same discovered field metadata. Return a fresh list to each caller of loadable_keys. Reuse parttype_for_family for Family and string inputs. Leave the binding and row selection protocols in place.
+
+## 009 — Use one local zoom reader
+
+Select each family through pynbody, then read its FoF and outer-fuzz data with the bundled adapter. Preserve the local zoom's expanded field list, DM mass synthesis, allocation order and eager decoration. Remote zooms keep their independent lazy selection.
