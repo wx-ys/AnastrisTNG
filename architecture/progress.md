@@ -86,3 +86,5 @@ The 14 first-party Python files form an acyclic graph. The other two package tre
 30. Extended the AST boundaries and verified the workflow structure and installed dependency parser configuration. The two installation paths share the same package smoke test.
 
 31. Independent review identified a collision between a custom black hole rho and gas Density. Reproduced the unintended smoothing calculation in a real HDF5 fixture. Verified the two original columns independently and checked gas units.
+
+32. Reproduced unit loss in gas and mixed DM/gas selections when an unselected black hole family defined rho. Verified column values and units and checked that treating ambiguity warnings as errors leaves no partial array.

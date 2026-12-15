@@ -5,6 +5,8 @@ SimSnap subclasses that override _load_array / loadable_keys. _LazyCtx is the
 shared read logic keyed on per-family original file row indices (_loaded_index).
 """
 
+from warnings import warn as _warn
+
 import numpy as np
 from pynbody import units
 from pynbody.snapshot import SimSnap
@@ -122,8 +124,10 @@ class _LazyCtx:
         self._snap = snap
         self._snap_offsets = snap_offsets
         self._family_hdf_keys = {family: tuple(keys) for family, keys in fields.items()}
-        names = (key for keys in self._family_hdf_keys.values() for key in keys)
-        self._pynbody_to_hdf = pynbody_to_hdf(names)
+        self._pynbody_to_hdf = {}
+        for family, keys in self._family_hdf_keys.items():
+            for name, key in pynbody_to_hdf(keys).items():
+                self._pynbody_to_hdf.setdefault(name, {})[family] = key
 
     def bind_to(self, new_owner):
         return _LazyCtx(new_owner, self._basepath, self._snap, self._snap_offsets, self._family_hdf_keys)
@@ -159,19 +163,26 @@ class _LazyCtx:
         keys = self._family_hdf_keys.get(parttype_for_family(fam), ())
         return [snapshot_pa_name(key) for key in keys]
 
+    def _hdf_name(self, name, family):
+        columns = self._pynbody_to_hdf.get(name, {})
+        if family is not None:
+            return columns.get(family, name)
+
+        # Resolve against current rows, since a merge can change the selection.
+        indices = self._owner._loaded_index
+        active = [key for fam, key in columns.items() if len(indices.get(fam, ()))]
+        if len(set(active)) > 1:
+            _warn(f"Ambiguous field {name!r} maps to {active}. "
+                  "Read each particle family separately before requesting the global array.",
+                  RuntimeWarning, stacklevel=3)
+        # Preserve the previous last-column precedence for global reads.
+        return active[-1] if active else next(reversed(columns.values()), name)
+
     def load_array(self, name, fam=None):
         fam_str = parttype_for_family(fam)
-        if fam_str is None:
-            target = self._owner
-            fams = _FAMILY_ORDER
-            names = self._pynbody_to_hdf
-        else:
-            target = self._owner[fam]
-            fams = (fam_str,)
-            # A custom field in another family may have this same pynbody name.
-            names = pynbody_to_hdf(self._family_hdf_keys.get(fam_str, ()))
-
-        hdf_name = names.get(name, name)
+        target = self._owner if fam_str is None else self._owner[fam]
+        fams = _FAMILY_ORDER if fam_str is None else (fam_str,)
+        hdf_name = self._hdf_name(name, fam_str)
         for family in fams:
             if hdf_name in self._family_hdf_keys.get(family, ()):
                 dtype, ndim = _first_field_spec(self._basepath, self._snap, family, hdf_name)

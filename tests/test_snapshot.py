@@ -1,6 +1,7 @@
 """Contracts for snapshot field discovery, selection, zooms and late reads."""
 import contextlib
 import io
+import warnings
 from unittest.mock import patch
 
 import h5py
@@ -32,10 +33,31 @@ class SnapshotTest(SnapshotFixture):
         self.assertIsNot(obj.properties, snap.properties)
         self.assertIs(obj.properties["Mdm"].sim, obj)
 
-    def test_custom_field_does_not_hide_alias_in_another_family(self):
+    def _snapshot_with_custom_density(self):
         with h5py.File(self.local / "snapdir_099/snap_099.0.hdf5", "a") as shard:
             shard["PartType5/rho"] = [81., 82.]
-        snap = Snapshot(str(self.local), 99)
+        return Snapshot(str(self.local), 99)
+
+    def test_global_alias_uses_only_selected_families(self):
+        snap = self._snapshot_with_custom_density()
+        for families in ("gas", "dm,gas"):
+            with self.subTest(families=families):
+                snap.load_particle_para["particle_field"] = families
+                obj = snap.load_particle(0, decorate=False)
+                self.assertEqual(obj["rho"].units, snapshot_units("Density"))
+                np.testing.assert_array_equal(obj.gas["rho"], self.samples[0]["Density"][:2])
+
+    def test_ambiguous_global_alias_warns_before_publication(self):
+        obj = self._snapshot_with_custom_density().load_particle(0, decorate=False)
+        with self.assertRaisesRegex(RuntimeWarning, "rho.*family"):
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", RuntimeWarning)
+                obj["rho"]
+        self.assertNotIn("rho", obj.keys())
+        np.testing.assert_array_equal(obj.gas["rho"], self.samples[0]["Density"][:2])
+
+    def test_custom_field_does_not_hide_alias_in_another_family(self):
+        snap = self._snapshot_with_custom_density()
         obj = snap.load_particle(0, decorate=False)
         for family in ("gas", "bh"):
             self.assertIn("rho", obj.loadable_keys(family))

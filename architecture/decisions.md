@@ -127,3 +127,7 @@ Reject shadowed literal dictionary keys and application imports from the gravity
 ## 032 — Resolve local field aliases in the requested family
 
 A custom black hole field called rho can shadow the gas Density alias and trigger a derived estimate. For a family request resolve names only from that family’s ordered HDF5 keys. Preserve the whole-snapshot order and raw HDF5 access. Remove the forwarding helpers around name, family and dataset selection.
+
+## 033 — Resolve whole-snapshot aliases against selected rows
+
+Keep the ordered HDF5 column per family for each alias. Only families with rows can determine a global column if a match exists. Re-evaluate this after merges. If two selected families map an alias to different columns, warn before allocating and preserve the previous global precedence. A choice to reject such reads or assign physical equivalence needs a separate data contract.
