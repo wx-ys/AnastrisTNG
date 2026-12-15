@@ -1,14 +1,25 @@
-name: Test Installation on Multiple Python Versions
+name: Package contracts and installation
 
 on:
   workflow_dispatch:
-  #push:
-  #  branches: [ "main" ]
-  #pull_request:
-  #  branches: [ "main" ]
+  pull_request:
+
+permissions:
+  contents: read
 
 jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install . packaging
+      - run: python -m unittest discover -s tests
+
   build:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     strategy:
       # When one build fails, all other builds will continue to run
@@ -23,22 +34,15 @@ jobs:
       uses: actions/setup-python@v5
       with:
         python-version: ${{ matrix.python-version }}
-    
-    - name: Install package on Python 3.8
+
+    - name: Prepare pynbody on Python 3.8
       if: matrix.python-version == '3.8'
       run: |
-        pip install --upgrade pip setuptools wheel
-        pip install "numpy<1.26" "cython<3.0"
-        pip install --no-build-isolation pynbody
-        pip install .
-        python -c "import AnastrisTNG; print('AnastrisTNG installation successful')"
-      # If your package has optional dependencies for testing, you might use:
-      # pip install .[test]
+        python -m pip install --upgrade pip setuptools wheel
+        python -m pip install "numpy<1.26" "cython<3.0"
+        python -m pip install --no-build-isolation pynbody
 
-    - name: Install package on other Python versions
-      if: matrix.python-version != '3.8'
+    - name: Install and import the package
       run: |
-        pip install .
-        python -c "import AnastrisTNG; print('AnastrisTNG installation successful')"
-      # If your package has optional dependencies for testing, you might use:
-      # pip install .[test]
+        python -m pip install .
+        python -c "import AnastrisTNG; print(AnastrisTNG.__version__)"

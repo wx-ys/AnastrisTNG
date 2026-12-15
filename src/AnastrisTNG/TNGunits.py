@@ -2,10 +2,12 @@
 units and descriptions of parameters
 '''
 
+from types import MappingProxyType as _MappingProxyType
 from typing import NamedTuple
 
 from pynbody import units
 import numpy as np
+
 
 class RunDefaults(NamedTuple):
     box_size: float                # ckpc/h
@@ -44,7 +46,6 @@ UnitPressure = (UnitMass / UnitLength) * (units.km / units.s / units.kpc) ** 2
 UnitNo = units.no_unit
 
 # Define parameters that will not be converted in physical_units()
-# global NotneedtransGCPa
 NotneedtransGCPa = [
     'SubhaloSFR',
     'SubhaloSFRinHalfRad',
@@ -55,374 +56,240 @@ NotneedtransGCPa = [
 ]
 
 
-def halo_pa_name(
-    field: str,
-) -> str:
-    """
-    This function modifies the name of a halo parameter to a custom-defined name.
-
-    Parameters:
-    -----------
-    field : str
-        The standard name of the halo parameter as it is typically used in the data.
-
-    Returns:
-    --------
-    str
-        The custom name corresponding to the input parameter. If the input parameter
-        does not match any predefined names, the function returns the input parameter
-        name unchanged.
-
-    Notes:
-    ------
-    The function uses a dictionary `Matchfield` to map standard halo parameter names to
-    their custom names. Currently, `Matchfield` is empty. If the input `field` is found
-    in `Matchfield`, the corresponding custom name is returned. Otherwise, the function
-    returns the original `field` name.
-    """
-    Matchfield = {}
-    if field in Matchfield:
-        return Matchfield[field]
-    else:
-        return field
+def halo_pa_name(field: str) -> str:
+    """Halo catalogue keys retain their HDF5 names."""
+    return field
 
 
-def subhalo_pa_name(
-    field: str,
-) -> str:
-    """
-    This function modifies the name of a subhalo parameter to a custom-defined name.
-
-    Parameters:
-    -----------
-    field : str
-        The standard name of the halo parameter as it is typically used in the data.
-
-    Returns:
-    --------
-    str
-        The custom name corresponding to the input parameter. If the input parameter
-        does not match any predefined names, the function returns the input parameter
-        name unchanged.
-
-    Notes:
-    ------
-    The function uses a dictionary `Matchfield` to map standard subhalo parameter names to
-    their custom names. Currently, `Matchfield` is empty. If the input `field` is found
-    in `Matchfield`, the corresponding custom name is returned. Otherwise, the function
-    returns the original `field` name.
-    """
-    Matchfield = {}
-    if field in Matchfield:
-        return Matchfield[field]
-    else:
-        return field
+def subhalo_pa_name(field: str) -> str:
+    """Subhalo catalogue keys retain their HDF5 names."""
+    return field
 
 
-def snapshot_pa_name(
-    field: str,
-) -> str:
-    """
-    This function modifies the name of a particle parameter to a custom-defined name.
-
-    Parameters:
-    -----------
-    field : str
-        The standard name of the parameter as it is typically used in the data.
-
-    Returns:
-    --------
-    str
-        The custom name corresponding to the input parameter. If the input parameter
-        does not match any predefined names, the function returns the input parameter
-        name unchanged.
-
-    Notes:
-    ------
-    The function uses a dictionary `Matchfield` to map standard parameter names to
-    their custom names. If the input `field` is found in `Matchfield`, the corresponding
-    custom name is returned. Otherwise, the function returns the original `field` name.
-    """
-    Matchfield = {
-        'Coordinates': 'pos',
-        'Density': 'rho',
-        'ParticleIDs': 'iord',
-        'Potential': 'pot',
-        'Masses': 'mass',
-        'Velocities': 'vel',
-        'GFM_StellarFormationTime': 'aform',
-        'GFM_Metallicity': 'metals',
-        'InternalEnergy': 'u',
-        'StarFormationRate': 'sfr',
-    }
-    if field in Matchfield:
-        return Matchfield[field]
-    else:
-        return field
+_SNAPSHOT_NAMES = _MappingProxyType({
+    'Coordinates': 'pos',
+    'Density': 'rho',
+    'ParticleIDs': 'iord',
+    'Potential': 'pot',
+    'Masses': 'mass',
+    'Velocities': 'vel',
+    'GFM_StellarFormationTime': 'aform',
+    'GFM_Metallicity': 'metals',
+    'InternalEnergy': 'u',
+    'StarFormationRate': 'sfr',
+})
 
 
-def snapshot_units(
-    field: str,
-) -> units.Unit:
-    """
-    This function provides the unit corresponding to a given particle parameter.
-
-    Parameters:
-    -----------
-    field : str
-        The name of the particle parameter for which the unit is requested.
-
-    Returns:
-    --------
-    unit
-        The unit associated with the input parameter. If the parameter is not
-        defined in `Matchfieldunits`, the function will raise a KeyError.
-
-    Notes:
-    ------
-    The function uses a dictionary `Matchfieldunits` to map parameter names to their
-    respective units. The units are specified based on the TNG project's data
-    specifications as detailed in their documentation:
-    https://www.tng-project.org/data/docs/specifications/#sec1b
-
-    Examples:
-    ---------
-    >>> SnapshotsUnits('Density')
-    (UnitMass)/(UnitComvingLength)**3
-
-    >>> SnapshotsUnits('Velocity')
-    KeyError: 'Velocity'
-    """
-    Matchfieldunits = {
-        'CenterOfMass': UnitComvingLength,
-        'Coordinates': UnitComvingLength,
-        'Density': (UnitMass) / (UnitComvingLength) ** 3,
-        'ElectronAbundance': UnitNo,
-        'EnergyDissipation': (1 / units.a * 1e10 * units.Msol)
-        / (units.a * units.kpc)
-        * (UnitVel) ** 3,
-        'GFM_AGNRadiation': units.erg / units.s / units.cm**2 * (4 * np.pi),
-        'GFM_CoolingRate': units.erg * units.cm**3 / units.s,
-        'GFM_Metallicity': UnitNo,
-        'GFM_Metals': UnitNo,
-        'GFM_MetalsTagged': UnitNo,
-        'GFM_WindDMVelDisp': UnitVel,
-        'GFM_WindHostHaloMass': UnitMass,
-        'InternalEnergy': (UnitVel) ** 2,
-        'InternalEnergyOld': (UnitVel) ** 2,
-        'Machnumber': UnitNo,
-        'MagneticField': (units.h / units.a**2) * UnitPressure ** (1, 2),
-        'MagneticFieldDivergence': (units.h**3 / units.a * 2)
-        * (1e10 * units.Msol) ** (1, 2)
-        * (UnitVel)
-        * (units.a * units.kpc) ** (-5, 2),
-        'Masses': (UnitMass),
-        'NeutralHydrogenAbundance': UnitNo,
-        'NumTracers': UnitNo, # for Illustris
-        'SmoothingLength': UnitComvingLength,   # for Illustris
-        'Volume': (UnitComvingLength) ** 3, # for Illustris
-        'ParticleIDs': UnitNo,
-        'Potential': (UnitVel) ** 2 / units.a,
-        'StarFormationRate': units.Msol / units.yr,
-        'SubfindDMDensity': (UnitMass) / (UnitComvingLength) ** 3,
-        'SubfindDensity': (UnitMass) / (UnitComvingLength) ** 3,
-        'SubfindHsml': UnitComvingLength,
-        'SubfindVelDisp': UnitVel,
-        'Velocities': units.km * units.a ** (1, 2) / units.s,
-        'BirthPos': UnitComvingLength,
-        'BirthVel': units.km * units.a ** (1, 2) / units.s,
-        'GFM_InitialMass': UnitMass,
-        'GFM_StellarFormationTime': UnitNo,
-        'GFM_StellarPhotometrics': UnitNo,
-        'StellarHsml': UnitComvingLength,
-        'BH_BPressure': (units.h / units.a) ** 4
-        * 1e10
-        * units.Msol
-        * (UnitVel) ** 2
-        / (units.a * units.kpc) ** 3,
-        'BH_CumEgyInjection_QM': UnitMass
-        * (UnitComvingLength) ** 2
-        / (0.978 * units.Gyr / units.h) ** 2,
-        'BH_CumEgyInjection_RM': UnitMass
-        * (UnitComvingLength) ** 2
-        / (0.978 * units.Gyr / units.h) ** 2,
-        'BH_Mass_bubbles': UnitMass, # for Illustris
-        'BH_Mass_ini': UnitMass, # for Illustris
-        'BH_CumMassGrowth_QM': UnitMass,
-        'BH_CumMassGrowth_RM': UnitMass,
-        'BH_Density': UnitMass / (UnitComvingLength) ** 3,
-        'BH_HostHaloMass': UnitMass,
-        'HostHaloMass': UnitMass, # for Illustris
-        'BH_Hsml': UnitComvingLength,
-        'BH_Mass': UnitMass,
-        'BH_Mdot': UnitMassdTime,
-        'BH_MdotBondi': UnitMassdTime,
-        'BH_MdotEddington': UnitMassdTime,
-        'BH_Pressure': UnitMass
-        / (UnitComvingLength)
-        / (0.978 * units.Gyr / units.h) ** 2,
-        'BH_Progs': UnitNo,
-        'BH_U': (UnitVel) ** 2,
-        'AllowRefinement': UnitNo,
-        'BH_WindCount': UnitNo,
-        'BH_WindTimes': UnitNo,
-        'BH_MPB_CumEgyLow': UnitMass
-        * (UnitComvingLength) ** 2
-        / (0.978 * units.Gyr / units.h) ** 2,
-        'BH_MPB_CumEgyHigh': UnitMass
-        * (UnitComvingLength) ** 2
-        / (0.978 * units.Gyr / units.h) ** 2,
-    }
-    if field in Matchfieldunits:
-        return Matchfieldunits[field]
-    else:
-        raise KeyError(f"Parameter '{field}' not found in Matchfieldunits.")
+def snapshot_pa_name(field: str) -> str:
+    """Translate a particle HDF5 name to the corresponding pynbody array name."""
+    return _SNAPSHOT_NAMES.get(field, field)
 
 
-def groupcat_units(
-    field: str,
-) -> units.Unit:
-    """
-    This function provides the unit corresponding to a given halo or subhalo parameter.
-
-    Parameters:
-    -----------
-    field : str
-        The name of the halo or subhalo parameter for which the unit is requested.
-
-    Returns:
-    --------
-    unit
-        The unit associated with the input parameter. If the parameter is not
-        defined in `Matchfieldunits`, the function will raise a KeyError.
-
-    Notes:
-    ------
-    The function uses a dictionary `Matchfieldunits` to map parameter names to
-    their respective units. The units are specified based on the TNG project's data
-    specifications as detailed in their documentation:
-    https://www.tng-project.org/data/docs/specifications/#sec2
-    """
-    Matchfieldunits = {
-        ### halo properties
-        'GroupBHMass': UnitMass,
-        'GroupBHMdot': UnitMassdTime,
-        'GroupCM': UnitComvingLength,
-        'GroupFirstSub': UnitNo,
-        'GroupGasMetalFractions': UnitNo,
-        'GroupGasMetallicity': UnitNo,
-        'GroupLen': UnitNo,
-        'GroupLenType': UnitNo,
-        'GroupMass': UnitMass,
-        'GroupMassType': UnitMass,
-        'GroupNsubs': UnitNo,
-        'GroupPos': UnitComvingLength,
-        'GroupSFR': units.Msol / units.yr,
-        'GroupStarMetalFractions': UnitNo,
-        'GroupStarMetallicity': UnitNo,
-        'GroupVel': units.km / units.s / units.a,
-        'GroupWindMass': UnitMass,
-        'Group_M_Crit200': UnitMass,
-        'Group_M_Crit500': UnitMass,
-        'Group_M_Mean200': UnitMass,
-        'Group_M_TopHat200': UnitMass,
-        'Group_R_Crit200': UnitComvingLength,
-        'Group_R_Crit500': UnitComvingLength,
-        'Group_R_Mean200': UnitComvingLength,
-        'Group_R_TopHat200': UnitComvingLength,
-        
-        #TNG-Cluster 
-        'GroupContaminationFracByMass': UnitNo,
-        'GroupContaminationFracByNumPart': UnitNo,
-        'GroupOrigHaloID': UnitNo,
-        'GroupPrimaryZoomTarget': UnitNo,
-        'GroupOffsetType': UnitNo,
-        
-        ### subhalo properties
-        'SubhaloFlag': UnitNo,
-        'SubhaloBHMass': UnitMass,
-        'SubhaloBHMdot': UnitMassdTime,
-        'SubhaloBfldDisk': (units.h / units.a**2) * UnitPressure ** (1, 2),
-        'SubhaloBfldHalo': (units.h / units.a**2) * UnitPressure ** (1, 2),
-        'SubhaloCM': UnitComvingLength,
-        'SubhaloGasMetalFractions': UnitNo,
-        'SubhaloGasMetalFractionsHalfRad': UnitNo,
-        'SubhaloGasMetalFractionsMaxRad': UnitNo,
-        'SubhaloGasMetalFractionsSfr': UnitNo,
-        'SubhaloGasMetalFractionsSfrWeighted': UnitNo,
-        'SubhaloGasMetallicity': UnitNo,
-        'SubhaloGasMetallicityHalfRad': UnitNo,
-        'SubhaloGasMetallicityMaxRad': UnitNo,
-        'SubhaloGasMetallicitySfr': UnitNo,
-        'SubhaloGasMetallicitySfrWeighted': UnitNo,
-        'SubhaloGrNr': UnitNo,
-        'SubhaloHalfmassRad': UnitComvingLength,
-        'SubhaloHalfmassRadType': UnitComvingLength,
-        'SubhaloIDMostbound': UnitNo,
-        'SubhaloLen': UnitNo,
-        'SubhaloLenType': UnitNo,
-        'SubhaloMass': UnitMass,
-        'SubhaloMassInHalfRad': UnitMass,
-        'SubhaloMassInHalfRadType': UnitMass,
-        'SubhaloMassInMaxRad': UnitMass,
-        'SubhaloMassInMaxRadType': UnitMass,
-        'SubhaloMassInRad': UnitMass,
-        'SubhaloMassInRadType': UnitMass,
-        'SubhaloMassType': UnitMass,
-        'SubhaloParent': UnitNo,
-        'SubhaloPos': UnitComvingLength,
-        'SubhaloSFR': units.Msol / units.yr,
-        'SubhaloSFRinHalfRad': units.Msol / units.yr,
-        'SubhaloSFRinMaxRad': units.Msol / units.yr,
-        'SubhaloSFRinRad': units.Msol / units.yr,
-        'SubhaloSpin': UnitLength * UnitVel,
-        'SubhaloStarMetalFractions': UnitNo,
-        'SubhaloStarMetalFractionsHalfRad': UnitNo,
-        'SubhaloStarMetalFractionsMaxRad': UnitNo,
-        'SubhaloStarMetallicity': UnitNo,
-        'SubhaloStarMetallicityHalfRad': UnitNo,
-        'SubhaloStarMetallicityMaxRad': UnitNo,
-        'SubhaloStellarPhotometrics': UnitNo,
-        'SubhaloStellarPhotometricsMassInRad': UnitMass,
-        'SubhaloStellarPhotometricsRad': UnitComvingLength,
-        'SubhaloVel': UnitVel,
-        'SubhaloVelDisp': UnitVel,
-        'SubhaloVmax': UnitVel,
-        'SubhaloVmaxRad': UnitComvingLength,
-        'SubhaloWindMass': UnitMass,
-        
-        #TNG-Cluster
-        'SubhaloOrigHaloID': UnitNo,
-        'SubhaloOffsetType': UnitNo,
-        
-        #TNG-Cluster Snap 99 only
-        'TracerLengthType': UnitNo,
-        'TracerOffsetType': UnitNo,
-        'SubhaloLengthType': UnitNo,
-        'SubhaloOffsetType': UnitNo,
-    }
-    if field in Matchfieldunits:
-        return Matchfieldunits[field]
-    else:
-        raise KeyError(f"Parameter '{field}' not found in Matchfieldunits.")
+# https://www.tng-project.org/data/docs/specifications/#sec1b
+_SNAPSHOT_UNITS = _MappingProxyType({
+    'CenterOfMass': UnitComvingLength,
+    'Coordinates': UnitComvingLength,
+    'Density': (UnitMass) / (UnitComvingLength) ** 3,
+    'ElectronAbundance': UnitNo,
+    'EnergyDissipation': (1 / units.a * 1e10 * units.Msol)
+    / (units.a * units.kpc)
+    * (UnitVel) ** 3,
+    'GFM_AGNRadiation': units.erg / units.s / units.cm**2 * (4 * np.pi),
+    'GFM_CoolingRate': units.erg * units.cm**3 / units.s,
+    'GFM_Metallicity': UnitNo,
+    'GFM_Metals': UnitNo,
+    'GFM_MetalsTagged': UnitNo,
+    'GFM_WindDMVelDisp': UnitVel,
+    'GFM_WindHostHaloMass': UnitMass,
+    'InternalEnergy': (UnitVel) ** 2,
+    'InternalEnergyOld': (UnitVel) ** 2,
+    'Machnumber': UnitNo,
+    'MagneticField': (units.h / units.a**2) * UnitPressure ** (1, 2),
+    'MagneticFieldDivergence': (units.h**3 / units.a * 2)
+    * (1e10 * units.Msol) ** (1, 2)
+    * (UnitVel)
+    * (units.a * units.kpc) ** (-5, 2),
+    'Masses': (UnitMass),
+    'NeutralHydrogenAbundance': UnitNo,
+    'NumTracers': UnitNo, # for Illustris
+    'SmoothingLength': UnitComvingLength,   # for Illustris
+    'Volume': (UnitComvingLength) ** 3, # for Illustris
+    'ParticleIDs': UnitNo,
+    'Potential': (UnitVel) ** 2 / units.a,
+    'StarFormationRate': units.Msol / units.yr,
+    'SubfindDMDensity': (UnitMass) / (UnitComvingLength) ** 3,
+    'SubfindDensity': (UnitMass) / (UnitComvingLength) ** 3,
+    'SubfindHsml': UnitComvingLength,
+    'SubfindVelDisp': UnitVel,
+    'Velocities': units.km * units.a ** (1, 2) / units.s,
+    'BirthPos': UnitComvingLength,
+    'BirthVel': units.km * units.a ** (1, 2) / units.s,
+    'GFM_InitialMass': UnitMass,
+    'GFM_StellarFormationTime': UnitNo,
+    'GFM_StellarPhotometrics': UnitNo,
+    'StellarHsml': UnitComvingLength,
+    'BH_BPressure': (units.h / units.a) ** 4
+    * 1e10
+    * units.Msol
+    * (UnitVel) ** 2
+    / (units.a * units.kpc) ** 3,
+    'BH_CumEgyInjection_QM': UnitMass
+    * (UnitComvingLength) ** 2
+    / (0.978 * units.Gyr / units.h) ** 2,
+    'BH_CumEgyInjection_RM': UnitMass
+    * (UnitComvingLength) ** 2
+    / (0.978 * units.Gyr / units.h) ** 2,
+    'BH_Mass_bubbles': UnitMass, # for Illustris
+    'BH_Mass_ini': UnitMass, # for Illustris
+    'BH_CumMassGrowth_QM': UnitMass,
+    'BH_CumMassGrowth_RM': UnitMass,
+    'BH_Density': UnitMass / (UnitComvingLength) ** 3,
+    'BH_HostHaloMass': UnitMass,
+    'HostHaloMass': UnitMass, # for Illustris
+    'BH_Hsml': UnitComvingLength,
+    'BH_Mass': UnitMass,
+    'BH_Mdot': UnitMassdTime,
+    'BH_MdotBondi': UnitMassdTime,
+    'BH_MdotEddington': UnitMassdTime,
+    'BH_Pressure': UnitMass
+    / (UnitComvingLength)
+    / (0.978 * units.Gyr / units.h) ** 2,
+    'BH_Progs': UnitNo,
+    'BH_U': (UnitVel) ** 2,
+    'AllowRefinement': UnitNo,
+    'BH_WindCount': UnitNo,
+    'BH_WindTimes': UnitNo,
+    'BH_MPB_CumEgyLow': UnitMass
+    * (UnitComvingLength) ** 2
+    / (0.978 * units.Gyr / units.h) ** 2,
+    'BH_MPB_CumEgyHigh': UnitMass
+    * (UnitComvingLength) ** 2
+    / (0.978 * units.Gyr / units.h) ** 2,
+})
 
 
-def parameter_all_Description(table: str, contents: str, parameters: str) -> str:
-    '''
-    Input:
-        table: str,
-            'snapshots' or 'groupcatalogs'.
-        contents: str,
-            'halo' or 'subhalo' for table = 'groupcatalogs'.
-            'Gas', 'DM', 'Stars', 'BH' for table = 'snapshots'.
-        parameters: str,
-            specified parameter.
+# https://www.tng-project.org/data/docs/specifications/#sec2
+_GROUPCAT_UNITS = _MappingProxyType({
+    ### halo properties
+    'GroupBHMass': UnitMass,
+    'GroupBHMdot': UnitMassdTime,
+    'GroupCM': UnitComvingLength,
+    'GroupFirstSub': UnitNo,
+    'GroupGasMetalFractions': UnitNo,
+    'GroupGasMetallicity': UnitNo,
+    'GroupLen': UnitNo,
+    'GroupLenType': UnitNo,
+    'GroupMass': UnitMass,
+    'GroupMassType': UnitMass,
+    'GroupNsubs': UnitNo,
+    'GroupPos': UnitComvingLength,
+    'GroupSFR': units.Msol / units.yr,
+    'GroupStarMetalFractions': UnitNo,
+    'GroupStarMetallicity': UnitNo,
+    'GroupVel': units.km / units.s / units.a,
+    'GroupWindMass': UnitMass,
+    'Group_M_Crit200': UnitMass,
+    'Group_M_Crit500': UnitMass,
+    'Group_M_Mean200': UnitMass,
+    'Group_M_TopHat200': UnitMass,
+    'Group_R_Crit200': UnitComvingLength,
+    'Group_R_Crit500': UnitComvingLength,
+    'Group_R_Mean200': UnitComvingLength,
+    'Group_R_TopHat200': UnitComvingLength,
 
-    Output: str
-        description of the parameter.
-    '''
+    #TNG-Cluster
+    'GroupContaminationFracByMass': UnitNo,
+    'GroupContaminationFracByNumPart': UnitNo,
+    'GroupOrigHaloID': UnitNo,
+    'GroupPrimaryZoomTarget': UnitNo,
+    'GroupOffsetType': UnitNo,
 
-    Gas_parameter = {
+    ### subhalo properties
+    'SubhaloFlag': UnitNo,
+    'SubhaloBHMass': UnitMass,
+    'SubhaloBHMdot': UnitMassdTime,
+    'SubhaloBfldDisk': (units.h / units.a**2) * UnitPressure ** (1, 2),
+    'SubhaloBfldHalo': (units.h / units.a**2) * UnitPressure ** (1, 2),
+    'SubhaloCM': UnitComvingLength,
+    'SubhaloGasMetalFractions': UnitNo,
+    'SubhaloGasMetalFractionsHalfRad': UnitNo,
+    'SubhaloGasMetalFractionsMaxRad': UnitNo,
+    'SubhaloGasMetalFractionsSfr': UnitNo,
+    'SubhaloGasMetalFractionsSfrWeighted': UnitNo,
+    'SubhaloGasMetallicity': UnitNo,
+    'SubhaloGasMetallicityHalfRad': UnitNo,
+    'SubhaloGasMetallicityMaxRad': UnitNo,
+    'SubhaloGasMetallicitySfr': UnitNo,
+    'SubhaloGasMetallicitySfrWeighted': UnitNo,
+    'SubhaloGrNr': UnitNo,
+    'SubhaloHalfmassRad': UnitComvingLength,
+    'SubhaloHalfmassRadType': UnitComvingLength,
+    'SubhaloIDMostbound': UnitNo,
+    'SubhaloLen': UnitNo,
+    'SubhaloLenType': UnitNo,
+    'SubhaloMass': UnitMass,
+    'SubhaloMassInHalfRad': UnitMass,
+    'SubhaloMassInHalfRadType': UnitMass,
+    'SubhaloMassInMaxRad': UnitMass,
+    'SubhaloMassInMaxRadType': UnitMass,
+    'SubhaloMassInRad': UnitMass,
+    'SubhaloMassInRadType': UnitMass,
+    'SubhaloMassType': UnitMass,
+    'SubhaloParent': UnitNo,
+    'SubhaloPos': UnitComvingLength,
+    'SubhaloSFR': units.Msol / units.yr,
+    'SubhaloSFRinHalfRad': units.Msol / units.yr,
+    'SubhaloSFRinMaxRad': units.Msol / units.yr,
+    'SubhaloSFRinRad': units.Msol / units.yr,
+    'SubhaloSpin': UnitLength * UnitVel,
+    'SubhaloStarMetalFractions': UnitNo,
+    'SubhaloStarMetalFractionsHalfRad': UnitNo,
+    'SubhaloStarMetalFractionsMaxRad': UnitNo,
+    'SubhaloStarMetallicity': UnitNo,
+    'SubhaloStarMetallicityHalfRad': UnitNo,
+    'SubhaloStarMetallicityMaxRad': UnitNo,
+    'SubhaloStellarPhotometrics': UnitNo,
+    'SubhaloStellarPhotometricsMassInRad': UnitMass,
+    'SubhaloStellarPhotometricsRad': UnitComvingLength,
+    'SubhaloVel': UnitVel,
+    'SubhaloVelDisp': UnitVel,
+    'SubhaloVmax': UnitVel,
+    'SubhaloVmaxRad': UnitComvingLength,
+    'SubhaloWindMass': UnitMass,
+
+    #TNG-Cluster
+    'SubhaloOrigHaloID': UnitNo,
+    'SubhaloOffsetType': UnitNo,
+
+    #TNG-Cluster Snap 99 only
+    'TracerLengthType': UnitNo,
+    'TracerOffsetType': UnitNo,
+    'SubhaloLengthType': UnitNo,
+})
+
+
+def _field_unit(table, field):
+    try:
+        unit = table[field]
+    except KeyError:
+        raise KeyError(f"Parameter '{field}' not found in Matchfieldunits.") from None
+    # CompositeUnit.simplify mutates its receiver. Keep the templates private,
+    # preserving the no_unit sentinel used by the lazy reader.
+    return unit if unit is UnitNo else unit.copy()
+
+
+def snapshot_units(field: str) -> units.Unit:
+    """Return the simulation unit for a particle field, raising KeyError if unknown."""
+    return _field_unit(_SNAPSHOT_UNITS, field)
+
+
+def groupcat_units(field: str) -> units.Unit:
+    """Return the simulation unit for a catalogue field, raising KeyError if unknown."""
+    return _field_unit(_GROUPCAT_UNITS, field)
+
+
+_DESCRIPTIONS = _MappingProxyType({
+    ('snapshots', 'gas'): _MappingProxyType({
         'CenterOfMass': '''Spatial position of the center of mass, which in general differs from the geometrical center of the Voronoi cell (the offset should be small). Comoving coordinate.''',
         'Coordinates': '''Spatial position within the periodic simulation domain of BoxSize. Comoving coordinate.''',
         'Density': '''Comoving mass density of cell (calculated as mass/volume).''',
@@ -451,9 +318,9 @@ def parameter_all_Description(table: str, contents: str, parameters: str) -> str
         'SubfindVelDisp': '''The 3D velocity dispersion of all dark matter particles within a radius of SubfindHsml of this cell.''',
         'Velocities': '''Spatial velocity''',
         'AllowRefinement': '''Flag which takes a value of either 0 or a positive integer. If positive, then this gas cell was part of the high resolution region of the targeted zoom halo. If zero, it was in the low resolution background, and could be considered 'contamination' if found within/near a halo of interest. (Not present in mini snapshots).'''
-    }
+    }),
 
-    DM_parameter = {
+    ('snapshots', 'dm'): _MappingProxyType({
         'Coordinates': '''Spatial position within the periodic simulation domain of BoxSize. Comoving coordinate.''',
         'ParticleIDs': '''The unique ID (uint64) of this DM particle. Constant for the duration of the simulation.''',
         'Potential': '''Gravitational potential energy.''',
@@ -462,9 +329,9 @@ def parameter_all_Description(table: str, contents: str, parameters: str) -> str
         'SubfindHsml': '''The comoving radius of the sphere centered on this particle enclosing the 64±1 nearest dark matter particles.''',
         'SubfindVelDisp': '''The 3D velocity dispersion of all dark matter particles within a radius of SubfindHsml of this particle.''',
         'Velocities': '''Spatial velocity.''',
-    }
+    }),
 
-    Star_parameter = {
+    ('snapshots', 'star'): _MappingProxyType({
         'BirthPos': '''Spatial position within the periodic box where this star particle initially formed. Comoving coordinate.''',
         'BirthVel': '''Spatial velocity of the parent star-forming gas cell at the time of formation. ''',
         'Coordinates': '''Spatial position within the periodic simulation domain of BoxSize. Comoving coordinate.''',
@@ -483,9 +350,9 @@ def parameter_all_Description(table: str, contents: str, parameters: str) -> str
         'SubfindHsml': '''The comoving radius of the sphere centered on this particle enclosing the 64±1 nearest dark matter particles.''',
         'SubfindVelDisp': '''The 3D velocity dispersion of all dark matter particles within a radius of SubfindHsml of this particle.''',
         'Velocities': '''Spatial velocity.''',
-    }
+    }),
 
-    BH_parameter = {
+    ('snapshots', 'bh'): _MappingProxyType({
         'BH_BPressure': '''The mean magnetic pressure of gas cells within a radius of BH_Hsml, kernel and volume weighted (kernel weight clipped at a maximum of wt=2.5). Units are those of MagneticField2. Note: is still in Heavyside-Lorentz, not Gauss, so multiply by 4π to be unit consistent with MagneticField.''',
         'BH_CumEgyInjection_QM': '''Cumulative amount of thermal AGN feedback energy injected into surrounding gas in the high accretion-state (quasar) mode, total over the entire lifetime of this blackhole. Field summed during BH-BH merger.''',
         'BH_CumEgyInjection_RM': '''Cumulative amount of kinetic AGN feedback energy injected into surrounding gas in the low accretion-state (wind) mode, total over the entire lifetime of this blackhole. Field summed during BH-BH merger.''',
@@ -515,9 +382,9 @@ def parameter_all_Description(table: str, contents: str, parameters: str) -> str
         'BH_WindTimes': '''Times (i.e. scalefactors) of the last five kinetic feedback events of this black hole. These correspond to discrete times of energy output while the SMBH is in the low/kinetic feedback mode of the TNG model. The events are ordered in time, but the array is rolled/periodic, i.e. the smallest time is not necessarily the first entry. See caveat above about MPB.''',
         'BH_MPB_CumEgyLow': '''Cumulative amount of kinetic AGN feedback energy injected into surrounding gas in the low accretion-state (wind) mode, total over the entire lifetime of this blackhole. See caveat above about MPB.''',
         'BH_MPB_CumEgyHigh': '''Cumulative amount of thermal AGN feedback energy injected into surrounding gas in the high accretion-state (quasar) mode, total over the entire lifetime of this blackhole. See caveat above about MPB.'''
-    }
+    }),
 
-    FoF_halos = {
+    ('groupcatalogs', 'halo'): _MappingProxyType({
         'GroupBHMass': '''Sum of the BH_Mass field of all blackholes (type 5) in this group.''',
         'GroupBHMdot': '''Sum of the BH_Mdot field of all blackholes (type 5) in this group.''',
         'GroupCM': '''Center of mass of the group, computed as the sum of the mass weighted relative coordinates of all particles/cells in the group, of all types. Comoving coordinate. (Available only for the Illustris-3 run)''',
@@ -548,9 +415,9 @@ def parameter_all_Description(table: str, contents: str, parameters: str) -> str
         'GroupOrigHaloID': '''Integer which gives the original FoF halo ID from the parent DMO box from which the TNG-Cluster halos were selected. Ranges from 0 (the most massive halo of the parent box) to 5711 (the least massive halo simulated). Note that each zoom run (i.e. "original FoF halo ID") contains many FoF halos: the primary zoom target, as well as all other halos in the high resolution region / containing high resolution particles. The set of all halos coming from a single zoom run can be chosen as those which have the same GroupOrigHaloID.''',
         'GroupPrimaryZoomTarget': '''Flag with a value of either zero or one. If one, this was the first (i.e. most massive) FoF halo of an original zoom simulation. At z=0, this is exactly the set of halos that were the original zoom targets. Most analyses of TNG-Cluster will use only the 352 halos with GroupPrimaryZoomTarget > 0. The total number of unity values in this dataset equals the number of unique values of GroupOrigHaloID by definition. At higher redshift, z>0, a complication exists: the first FoF halo of each original zoom does not necessarily correspond to the SubLink main progenitor of the z=0 halo. We therefore flag (the parent groups of) all SubLink main progenitors at z>0 with GroupPrimaryZoomTarget == 2, if not already flagged by unity. At z>0 one can decide, e.g. by looking at contamination, which (or both) of these two sets of halos are appropriate for a given analysis.''',
         'GroupOffsetType': '''	These are the same "offsets" as in the offsets files, which identify the starting index of member particles of this FoF halo in the snapshot, for a given type. Copied into the group catalogs for convenience (new convention).''',
-    }
+    }),
 
-    Subfind_subhalos = {
+    ('groupcatalogs', 'subhalo'): _MappingProxyType({
         'SubhaloFlag': '''Flag field indicating suitability of this subhalo for certain types of analysis. If zero, this subhalo should generally be excluded, and is not thought to be of cosmological origin. That is, it may have formed within an existing halo, or is possibly a baryonic fragment of a disk or other galactic structure identified by Subfind. If one, this subhalo should be considered a 'galaxy' or 'satellite' of cosmological origin. (Note: always true for centrals). This field is only present for baryonic runs, and is absent for dark matter only runs. See the data release background for details.''',
         'SubhaloBHMass': '''Sum of the masses of all blackholes in this subhalo.''',
         'SubhaloBHMdot': '''Sum of the instantaneous accretion rates M˙ of all blackholes in this subhalo.''',
@@ -604,18 +471,11 @@ def parameter_all_Description(table: str, contents: str, parameters: str) -> str
         'SubhaloWindMass': '''Sum of masses of all wind-phase cells in this subhalo (with Type==4 and BirthTime<=0).''',
         'SubhaloOrigHaloID': '''Integer giving the original FoF halo ID from the parent DMO box from which the TNG-Cluster halos were selected. Exactly the same as GroupOrigHaloID, i.e. all subhalos have the same value of this field as their parent halos.''',
         'SubhaloOffsetType': '''These are the same "offsets" as in the offsets files, which identify the starting index of member particles of this subhalo in the snapshot, for a given type. Copied into the group catalogs for convenience (new convention).''',
-        'SubhaloOrigHaloID': '''Integer giving the original FoF halo ID from the parent DMO box from which the TNG-Cluster halos were selected. Exactly the same as GroupOrigHaloID, i.e. all subhalos have the same value of this field as their parent halos.''',
-        'SubhaloOffsetType': '''These are the same "offsets" as in the offsets files, which identify the starting index of member particles of this subhalo in the snapshot, for a given type. Copied into the group catalogs for convenience (new convention).''',
-    }
-    Description = {
-        'groupcatalogs': {'halo': FoF_halos, 'subhalo': Subfind_subhalos},
-        'snapshots': {
-            'gas': Gas_parameter,
-            'dm': DM_parameter,
-            'star': Star_parameter,
-            'bh': BH_parameter,
-        },
-    }
-    return ((Description.get(table.lower(), {})).get(contents.lower(), {})).get(
-        parameters
-    )
+    }),
+})
+
+
+def parameter_all_Description(table: str, contents: str, parameters: str) -> str:
+    """Look up a case-sensitive HDF5 field in a table and family, or return None."""
+    fields = _DESCRIPTIONS.get((table.lower(), contents.lower()))
+    return fields.get(parameters) if fields is not None else None

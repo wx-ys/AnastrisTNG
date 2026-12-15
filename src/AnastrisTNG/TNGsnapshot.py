@@ -16,19 +16,115 @@ from pynbody.analysis.angmom import calc_faceon_matrix
         
 from AnastrisTNG.TNGunits import RUN_DEFAULTS, illustrisTNGruns, NotneedtransGCPa
 from AnastrisTNG.pytreegrav import Potential, Accel
+from ._gravity import gravity_parallel, particle_gravity as _particle_gravity
 from AnastrisTNG.Anatools import ang_mom, fit_krotmax, MoI_shape
 
 
-def gravity_parallel() -> bool:
-    """ Check if gravity calculations should be run in parallel based on the pynbody configuration."""
-    return config["threading"] in ['True', True, 'true', '1', 1]
+def _center(sim, mode):
+    """Resolve a position on the supplied snapshot or particle view."""
+    if mode == "pot":
+        minimum = sim["phi"].argmin()
+        return sim["pos"][minimum].copy()
+    if mode == "com":
+        return sim.mean_by_mass("pos")
+    if mode == "ssc":
+        from pynbody.analysis.halo import shrink_sphere_center
+
+        return shrink_sphere_center(sim)
+    if mode == "hyb":
+        from pynbody.analysis.halo import hybrid_center
+
+        return hybrid_center(sim)
+    print("No such mode")
+
+
+def _vel_center(sim, pos, r_cal, *, warn=False):
+    """Use stars, then dark matter, gas or all particles inside the aperture."""
+    for family in ("s", "dm", "g", None):
+        source = getattr(sim, family) if family else sim
+        selection = source[filt.Sphere(r_cal, pos)]
+        if len(selection) >= 5:
+            velocity = selection["vel"]
+            mass = selection["mass"]
+            result = (velocity.transpose() * mass).sum(axis=1) / mass.sum()
+            result.units = velocity.units
+            return result
+
+    if warn:
+        print("May mis-centering! Try using other mode to get the center pos")
+    raise ValueError("Insufficient particles around center to get velocity")
+
+
+def _wrap_if_needed(sim, boxsize):
+    """Wrap once if any coordinate spans more than half the periodic box."""
+    for axis in "xyz":
+        values = sim[axis]
+        if values.max() - values.min() > boxsize / 2:
+            print("On the edge of the box, move to center")
+            sim.wrap()
+            return True
+    return False
+
+
+def _apply_rotation(target, matrix):
+    """Select the pynbody rotation API before it can mutate any particle arrays."""
+    rotate = getattr(target, "_transform", None)
+    if rotate is None:
+        rotate = getattr(target, "transform", None)
+    if rotate is None:
+        rotate = target.rotate
+    return rotate(matrix)
+
 
 class _CatalogueViews:
     """Cache object views until a particle merge changes their row selections."""
 
-    def __init__(self):
+    def __init__(self, snaps):
+        self._snap = snaps
         self._data = {}
         self._stale = set()
+
+    def GC(self, key, IDs=None):
+        """Stack a field in the requested ID order, defaulting to loaded catalogues."""
+        if IDs is None:
+            IDs = getattr(self._snap, "GC_loaded_" + self._view_type._catalog_kind)
+        values = [self[str(number)].GC[key] for number in IDs]
+        result = SimArray(np.array(values), values[0].units)
+        result.sim = self._snap
+        return result
+
+    def load_GC(self):
+        """Refresh catalogues for the views already in the cache."""
+        for obj in self._data.values():
+            obj.load_GC()
+
+    def physical_units(self):
+        """Convert cached catalogues without fetching deferred fields."""
+        for obj in self._data.values():
+            obj.GC_physical_units()
+
+    def _generate_value(self, key):
+        kind = self._view_type._catalog_kind
+        field = kind + "ID"
+        total = self._snap.properties[kind + "s_total"]
+        number = int(key)
+        if not 0 <= number < total:
+            print(
+                f"InputError: {key}, {field} should be a non-negative integer and \n"
+                f"less than the total number of {kind}s in this snapshot :",
+                total,
+            )
+            return None
+
+        # An empty slice remains a valid pynbody view before any particles load.
+        rows = np.where(self._snap[field] == number) if field in self._snap else None
+        selection = self._snap[rows] if rows is not None and len(rows[0]) else self._snap[:0]
+        selection._descriptor = f"{kind}_{key}"
+        return selection
+
+    def __repr__(self):
+        kind = self._view_type._catalog_kind
+        return f'<{kind}s "{self._snap.filename}" num={len(self._data)}>'
 
     def keys(self):
         return self._data.keys()
@@ -219,29 +315,11 @@ class Basehalo(SubSnap):
 
         '''
         if self.__check_paticles():
-            print('No particles loaded in this Halo')
+            print("No particles loaded in this Halo")
             return
-
         if pos is None:
             pos = self.center(mode)
-
-        cen = self.s[filt.Sphere(r_cal, pos)]
-        if len(cen) < 5:
-            # fall-back to DM
-            cen = self.dm[filt.Sphere(r_cal, pos)]
-        if len(cen) < 5:
-            # fall-back to gas
-            cen = self.g[filt.Sphere(r_cal, pos)]
-        if len(cen) < 5:
-            cen = self[filt.Sphere(r_cal, pos)]
-        if len(cen) < 5:
-            # very weird snapshot, or mis-centering!
-            raise ValueError("Insufficient particles around center to get velocity")
-
-        vcen = (cen['vel'].transpose() * cen['mass']).sum(axis=1) / cen['mass'].sum()
-        vcen.units = cen['vel'].units
-
-        return vcen
+        return _vel_center(self, pos, r_cal)
 
     def center(self, mode='ssc'):
         '''
@@ -265,28 +343,9 @@ class Basehalo(SubSnap):
         of the box are handled correctly.
         '''
         if self.__check_paticles():
-            print('No particles loaded in this Halo')
+            print("No particles loaded in this Halo")
             return
-        if mode == 'pot':
-            #   if 'phi' not in self.keys():
-            #      phi=self['phi']
-            i = self["phi"].argmin()
-            return self["pos"][i].copy()
-        if mode == 'com':
-            return self.mean_by_mass('pos')
-        if mode == 'ssc':
-            from pynbody.analysis.halo import shrink_sphere_center
-
-            return shrink_sphere_center(self)
-        if mode == 'hyb':
-            #    if 'phi' not in self.keys():
-            #       phi=self['phi']
-            from pynbody.analysis.halo import hybrid_center
-
-            return hybrid_center(self)
-        print('No such mode')
-
-        return
+        return _center(self, mode)
 
     def ang_mom_vec(self, alignwith: str = 'all', rmax=None, **kwargs):
 
@@ -396,7 +455,7 @@ class Basehalo(SubSnap):
             cen = self.center(mode='ssc')
         try:
             R = virial_radius(self, cen=cen, overden=overden, rho_def=rho_def, r_max=self['r'].max())
-        except:
+        except Exception:
             print(r'It is so weird. Rvir > r_max, use 5xr_max to calculate it')
             R = virial_radius(self, cen=cen, overden=overden, rho_def=rho_def, r_max=5*self['r'].max())
         return R
@@ -554,33 +613,30 @@ class Basehalo(SubSnap):
         '''sum of something'''
         return np.sum(self._sele_family(calfor, **kwargs)[calpa])
     
+    def _uses_ancestor(self):
+        # Even a locked Snapshot owns the coordinate frame of all its views.
+        return len(self) != len(self.ancestor) or hasattr(self.ancestor, "_canloadPT")
+
+    def _transform_target(self):
+        # A standalone full view needs pynbody's implementation, bypassing
+        # these overrides without switching to its underlying snapshot.
+        return self.ancestor if self._uses_ancestor() else super()
+
     def check_boundary(self) -> bool:
         """
         Check if any particle lay on the edge of the box.
         """
         boxsize = self.properties['boxsize'].in_units(self['pos'].units, **self.conversion_context())
-        if (len(self) != len(self.ancestor)) or (hasattr(self.ancestor, '_canloadPT')):
+        if self._uses_ancestor():
             return self.ancestor.check_boundary()
-        if (self['x'].max() - self['x'].min()) > (boxsize / 2):
-            print('On the edge of the box, move to center')
-            self.wrap()
-            return True
-        if (self['y'].max() - self['y'].min()) > (boxsize / 2):
-            print('On the edge of the box, move to center')
-            self.wrap()
-            return True
-        if (self['z'].max() - self['z'].min()) > (boxsize / 2):
-            print('On the edge of the box, move to center')
-            self.wrap()
-            return True
-        return False
+        return _wrap_if_needed(self, boxsize)
 
     def shift(self, pos: SimArray = None, vel: SimArray = None, phi: SimArray = None):
         '''
         shift to the specific position
         then set its pos, vel, phi, acc to 0.
         '''
-        if (len(self) != len(self.ancestor)) or (hasattr(self.ancestor, '_canloadPT')):
+        if self._uses_ancestor():
             self.ancestor.shift(pos, vel, phi)
         else:
             if pos is not None:
@@ -648,40 +704,19 @@ class Basehalo(SubSnap):
         return self.r()
 
     def wrap(self, boxsize=None, convention='center'):
-        if (len(self) != len(self.ancestor)) or (hasattr(self.ancestor, '_canloadPT')):
-            self.ancestor.wrap(boxsize, convention)
-        else:
-            super().wrap(boxsize, convention)
+        self._transform_target().wrap(boxsize, convention)
 
     def rotate_x(self, angle):
-        if (len(self) != len(self.ancestor)) or (hasattr(self.ancestor, '_canloadPT')):
-            return self.ancestor.rotate_x(angle)
-        else:
-            return super().rotate_x(angle)
+        return self._transform_target().rotate_x(angle)
 
     def rotate_y(self, angle):
-        if (len(self) != len(self.ancestor)) or (hasattr(self.ancestor, '_canloadPT')):
-            return self.ancestor.rotate_y(angle)
-        else:
-            return super().rotate_y(angle)
+        return self._transform_target().rotate_y(angle)
 
     def rotate_z(self, angle):
-        if (len(self) != len(self.ancestor)) or (hasattr(self.ancestor, '_canloadPT')):
-            return self.ancestor.rotate_z(angle)
-        else:
-            return super().rotate_z(angle)
+        return self._transform_target().rotate_z(angle)
 
     def transform(self, matrix):
-        if (len(self) != len(self.ancestor)) or (hasattr(self.ancestor, '_canloadPT')):
-            try:
-                return self.ancestor._transform(matrix)
-            except:
-                return self.ancestor.transform(matrix)
-        else:
-            try:
-                return super()._transform(matrix)
-            except:
-                return super().transform(matrix)
+        return _apply_rotation(self._transform_target(), matrix)
             
     def __call_r(
         self, callkeys: str = 'r', frac: float = 0.5, calfor: str = 'star', calpa: str ='mass', **kwargs
@@ -760,17 +795,42 @@ class Basehalo(SubSnap):
             return True
 
     def _transform(self, matrix):
-        if (len(self) != len(self.ancestor)) or (hasattr(self.ancestor, '_canloadPT')):
-            try:
-                self.ancestor._transform(matrix)
-            except:
-                self.ancestor.transform(matrix)
-        else:
-            try:
-                super()._transform(matrix)
-            except:
-                super().transform(matrix)
+        _apply_rotation(self._transform_target(), matrix)
 
+
+class _CataloguedHalo(Basehalo):
+    """A particle view with a named halo or subhalo row, loaded eagerly or on demand."""
+
+    def __init__(self, simarray, *, defer_catalog=False):
+        label = simarray.filename.rsplit("_", 1)[-1]
+        number = int(label)
+        super().__init__(self._select_particles(simarray, number))
+        self._descriptor = f"{self._catalog_kind}_{label}"
+        self._GC[self._catalog_kind + "ID"] = number
+        # An initially empty view can gain particles through subhalo matching.
+        # That alone should never trigger a catalogue read.
+        if defer_catalog:
+            self._gc_pending = True
+        elif len(simarray):
+            self.load_GC()
+
+    @staticmethod
+    def _select_particles(simarray, number):
+        return simarray
+
+    def load_GC(self):
+        """Load the complete catalogue row from the snapshot's data source."""
+        source = getattr(self.ancestor, "_source", None)
+        number = self._GC[self._catalog_kind + "ID"]
+        if source is None:
+            fields = self._local_catalog(self._GC["filedir"], self._GC["Snapshot"], number)
+        else:
+            fields = source.catalog_arrays(self._catalog_kind, number)
+        self._set_catalog(fields)
+
+    def __repr__(self):
+        field = self._catalog_kind + "ID"
+        return f'<{self._catalog_kind} "{self.ancestor.filename}" {field}={self._GC[field]}>'
 
 
 # some deride_property
@@ -813,38 +873,7 @@ def phi(sim):
     Calculate the gravitational potential for all particles
         https://github.com/mikegrudic/pytreegrav
     """
-    if 'phi' not in sim:
-        print('There is no phi in the keyword')
-        if ('mass' in sim) and ('pos' in sim):
-            print('Calculating gravity and it will take tens of seconds')
-            if len(sim.ancestor['mass']) > 1000:
-                print('Calculate by using Octree')
-            else:
-                print('Calculate by using brute force')
-            try:
-                eps = sim.ancestor.properties.get('eps', 0)
-            except:
-                eps = 0
-            if eps == 0:
-                print('Calculate the gravity without softening length')
-            pot = Potential(
-                sim.ancestor['pos'].view(np.ndarray),
-                sim.ancestor['mass'].view(np.ndarray),
-                np.repeat(eps, len(sim.ancestor['mass'])).view(np.ndarray),
-                parallel = gravity_parallel(),
-            )
-            phi = SimArray(
-                pot, units.G * sim.ancestor['mass'].units / sim.ancestor['pos'].units
-            )
-            sim.ancestor['phi'] = phi
-            sim.ancestor['phi'].convert_units('km**2 s**-2')
-            return sim['phi']
-        else:
-            print(
-                '\'phi\' fails to be calculated. The keys \'mass\' and \'pos\' are required '
-            )
-            return
-    return sim['phi']
+    return _particle_gravity(sim, "phi")
 
 
 # all
@@ -854,40 +883,7 @@ def acc(sim):
     Calculate the acceleration for all particles.
         https://github.com/mikegrudic/pytreegrav
     """
-    if 'acc' not in sim:
-        print('There is no acc in the keyword')
-        if ('mass' in sim) and ('pos' in sim):
-            if len(sim.ancestor['mass']) > 1000:
-                print('Calculate by using Octree')
-            else:
-                print('Calculate by using brute force')
-            try:
-                eps = sim.ancestor.properties.get('eps', 0)
-            except:
-                eps = 0
-            if eps == 0:
-                print('Calculate the gravity without softening length')
-            accelr = Accel(
-                sim.ancestor['pos'].view(np.ndarray),
-                sim.ancestor['mass'].view(np.ndarray),
-                np.repeat(eps, len(sim.ancestor['mass'])).view(np.ndarray),
-                parallel = gravity_parallel(),
-            )
-            acc = SimArray(
-                accelr,
-                units.G
-                * sim.ancestor['mass'].units
-                / sim.ancestor['pos'].units
-                / sim.ancestor['pos'].units,
-            )
-            sim.ancestor['acc'] = acc
-            sim.ancestor['acc'].convert_units('km s^-1 Gyr^-1')
-        else:
-            print(
-                '\'acc\' fails to be calculated. The keys \'mass\' and \'pos\' are required '
-            )
-            return
-    return sim['acc']
+    return _particle_gravity(sim, "acc")
 
 
 acc.__stable__ = True
@@ -941,7 +937,22 @@ def age(sim):
     ag.convert_units('Gyr')
     return ag
 
-# star
+def _stellar_magnitude(sim, column):
+    """Select a single band, keeping the historical retry for lazy field reads."""
+    field = "GFM_StellarPhotometrics"
+    try:
+        photometry = sim[field]
+    except (KeyError, OSError):
+        print(f"Need '{field}' of star ")
+        photometry = sim[field]
+    return photometry[:, column]
+
+
+def _stellar_luminosity(sim, band, solar_magnitude):
+    """Return luminosity relative to the Sun in the same band."""
+    return 10.0 ** (-0.4 * (sim.s[band + "_mag"] - solar_magnitude))
+
+
 @derived_array
 def U_mag(sim):
     """
@@ -954,130 +965,98 @@ def U_mag(sim):
     They can be found in the filters.log file in the BC03 package.
     The details on the four SDSS filters can be found in Stoughton et al. 2002, section 3.2.1.
     """
+    return _stellar_magnitude(sim, 0)
 
-    try:
-        sim['GFM_StellarPhotometrics']
-    except (KeyError, OSError):
-        print("Need 'GFM_StellarPhotometrics' of star ")
-
-    return sim['GFM_StellarPhotometrics'][:, 0]
 
 @derived_array
 def U_lum(sim):
     """3571  unit Lsun"""
-    return 10.0 ** (-0.4*(sim.s['U_mag']-5.55))
+    return _stellar_luminosity(sim, "U", 5.55)
 
-# star
+
 @derived_array
 def B_mag(sim):
     """Vega magnitudes"""
-    try:
-        sim['GFM_StellarPhotometrics']
-    except (KeyError, OSError):
-        print("Need 'GFM_StellarPhotometrics' of star ")
+    return _stellar_magnitude(sim, 1)
 
-    return sim['GFM_StellarPhotometrics'][:, 1]
 
 @derived_array
 def B_lum(sim):
     """4344 unit Lsun"""
-    return 10.0 ** (-0.4*(sim.s['B_mag']-5.45))
+    return _stellar_luminosity(sim, "B", 5.45)
 
-# star
+
 @derived_array
 def V_mag(sim):
     """ Vega magnitudes """
-    try:
-        sim['GFM_StellarPhotometrics']
-    except (KeyError, OSError):
-        print("Need 'GFM_StellarPhotometrics' of star ")
+    return _stellar_magnitude(sim, 2)
 
-    return sim['GFM_StellarPhotometrics'][:, 2]
 
 @derived_array
 def V_lum(sim):
     """5456 unit Lsun"""
-    return 10.0 ** (-0.4*(sim.s['V_mag']-4.78))
+    return _stellar_luminosity(sim, "V", 4.78)
 
-# star
+
 @derived_array
 def K_mag(sim):
     """ Vega magnitudes"""
-    try:
-        sim['GFM_StellarPhotometrics']
-    except (KeyError, OSError):
-        print("Need 'GFM_StellarPhotometrics' of star ")
+    return _stellar_magnitude(sim, 3)
 
-    return sim['GFM_StellarPhotometrics'][:, 3]
 
 @derived_array
 def K_lum(sim):
     """21603 unit Lsun"""
-    return 10.0 ** (-0.4*(sim.s['K_mag']-3.29))
+    return _stellar_luminosity(sim, "K", 3.29)
 
-# star
+
 @derived_array
 def g_mag(sim):
     """AB magnitudes """
-    try:
-        sim['GFM_StellarPhotometrics']
-    except (KeyError, OSError):
-        print("Need 'GFM_StellarPhotometrics' of star ")
+    return _stellar_magnitude(sim, 4)
 
-    return sim['GFM_StellarPhotometrics'][:, 4]
 
 @derived_array
 def g_lum(sim):
     """4670 unit Lsun"""
-    return 10.0 ** (-0.4*(sim.s['g_mag']-5.12))
+    return _stellar_luminosity(sim, "g", 5.12)
 
-# star
+
 @derived_array
 def r_mag(sim):
     """AB magnitudes """
-    try:
-        sim['GFM_StellarPhotometrics']
-    except (KeyError, OSError):
-        print("Need 'GFM_StellarPhotometrics' of star ")
+    return _stellar_magnitude(sim, 5)
 
-    return sim['GFM_StellarPhotometrics'][:, 5]
 
 @derived_array
 def r_lum(sim):
     """6156 unit Lsun"""
-    return 10.0 ** (-0.4*(sim.s['r_mag']-4.64))
+    return _stellar_luminosity(sim, "r", 4.64)
 
-# star
+
 @derived_array
 def i_mag(sim):
     """AB magnitudes """
-    try:
-        sim['GFM_StellarPhotometrics']
-    except (KeyError, OSError):
-        print("Need 'GFM_StellarPhotometrics' of star ")
+    return _stellar_magnitude(sim, 6)
 
-    return sim['GFM_StellarPhotometrics'][:, 6]
 
 @derived_array
 def i_lum(sim):
     """7472 unit Lsun"""
-    return 10.0 ** (-0.4*(sim.s['i_mag']-4.53))
+    return _stellar_luminosity(sim, "i", 4.53)
 
-# star
+
 @derived_array
 def z_mag(sim):
     """AB magnitudes """
-    try:
-        sim['GFM_StellarPhotometrics']
-    except (KeyError, OSError):
-        print("Need 'GFM_StellarPhotometrics' of star ")
+    return _stellar_magnitude(sim, 7)
 
-    return sim['GFM_StellarPhotometrics'][:, 7]
 
 @derived_array
 def z_lum(sim):
     """8917 unit Lsun"""
-    return 10.0 ** (-0.4*(sim.s['z_mag']-4.51))
+    return _stellar_luminosity(sim, "z", 4.51)
+
 
 @derived_array
 def metals(sim):

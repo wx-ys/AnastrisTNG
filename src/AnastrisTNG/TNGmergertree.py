@@ -3,7 +3,7 @@ Evolution of galaxies: galaxy_evolution()
 History of galaxy mergers: merger_history()
 '''
 
-from typing import List
+from typing import List, Sequence as _Sequence
 from functools import lru_cache
 from fractions import Fraction
 
@@ -18,12 +18,43 @@ from AnastrisTNG.TNGunits import groupcat_units
 from AnastrisTNG.TNGsnapshot import get_t
 
 
-# Refer to illustris_python.sublink.numMergers, This is a modified version.
+_GALAXY_FIELDS = ('SnapNum', 'SubfindID')
+_MERGER_FIELDS = ('SubfindID', 'SubhaloMassType', 'SnapNum')
+
+
+def _catalog_array(values, unit, epoch):
+    """Attach catalogue units to one progenitor or a full main branch.
+
+    An epoch provides a scalar Hubble parameter and either a single scale
+    factor or one per output row. With no epoch, keep native simulation units.
+    """
+    values = np.asarray(values)
+    if epoch is not None:
+        scale = epoch['Time']
+        tokens = str(unit).split()
+        if np.ndim(scale):
+            scale = scale.reshape((-1,) + (1,) * (values.ndim - 1))
+        else:
+            # Preserve the scalar path's h-before-a floating-point order.
+            scale = np.float64(scale)
+            tokens.sort(key=lambda token: token.partition("**")[0] != "h")
+        for token in tokens:
+            symbol, _, exponent = token.partition("**")
+            if symbol not in ("a", "h"):
+                continue
+            power = Fraction(exponent or "1")
+            factor = np.float64(epoch['HubbleParam']) if symbol == "h" else scale
+            values = values * factor ** float(power)
+            unit = unit / units.Unit(symbol) ** power
+    return SimArray(values, unit)
+
+
+# Adapted from illustris_python.sublink.numMergers.
 def merger_history(
     BasePath: str,
     snap: int = 99,
     subID: int = 10,
-    fields: List[str] = ['SubfindID', 'SubhaloMassType', 'SnapNum'],
+    fields: _Sequence[str] = _MERGER_FIELDS,
     minMassRatio: float = 1e-10,
     massPartType: str = 'stars',
     physical_units: bool = True,
@@ -44,7 +75,7 @@ def merger_history(
     subID : int,
         The ID of the subhalo being queried.
 
-    Needfields : list, optional
+    fields : sequence, optional
         The list of subhalo parameters to be queried. Default includes:
         ['SubfindID', 'SubhaloMassType', 'SnapNum'].
 
@@ -79,9 +110,11 @@ def merger_history(
     allfields = list(dict.fromkeys(reqFields + fields))
     tree = (_source.merger_tree(subID, allfields) if _source is not None else
             loadTree(basePath=BasePath, snapNum=snap, id=subID, fields=allfields, onlyMPB=False))
+
     @lru_cache(maxsize=None)
     def header(number):
         return _source.history_header(number) if _source is not None else loadHeader(BasePath, number)
+
     fields = list(dict.fromkeys(fields + ['SnapNum']))
     for i in fields:
         MergerHistory['First-' + i] = []
@@ -120,24 +153,19 @@ def merger_history(
                 if ratio >= minMassRatio and ratio <= invMassRatio:
                     numMergers += 1
                     for key in fields:
-                        A1 = tree[key][fpIndex]
-                        A2 = tree[key][npIndex]
                         try:
                             unit = groupcat_units(key)
                         except KeyError:
-                            pass  # SubLink IDs and other tree-only fields retain their native dtype.
-                        else:
-                            A1 = SimArray(A1, units=unit)
-                            A2 = SimArray(A2, units=unit)
-                            if physical_units:
-                                A1 = _physical_unit_mer(A1, BasePath, tree['SnapNum'][fpIndex], header)
-                                A2 = _physical_unit_mer(A2, BasePath, tree['SnapNum'][npIndex], header)
-                        MergerHistory['First-' + key].append(A1)
-                        MergerHistory['Next-' + key].append(A2)
+                            unit = None  # SubLink-only fields retain their native dtype.
+                        for prefix, row in (('First-', fpIndex), ('Next-', npIndex)):
+                            value = tree[key][row]
+                            if unit is not None:
+                                epoch = header(int(tree['SnapNum'][row])) if physical_units else None
+                                value = _catalog_array(value, unit, epoch)
+                            MergerHistory[prefix + key].append(value)
                     MergerHistory['MassRatio'].append(ratio)
 
                     MergerHistory['MergerEvents'][tree['SnapNum'][fpIndex]] += 1
-                    # Snap.append([tree['SnapNum'][fpIndex],tree['SnapNum'][npIndex]])
             npID = tree['NextProgenitorID'][npIndex]
         fpID = tree['FirstProgenitorID'][fpIndex]
     MergerHistory['numMergers'] = numMergers
@@ -177,22 +205,13 @@ def _finish_evolution(tree, base_path, snap, source, physical_units):
         cosmology = source.header()
         scale = source.history_scales(numbers, cosmology)
     hubble = np.float64(cosmology['HubbleParam'])
+    epoch = {'Time': scale, 'HubbleParam': hubble} if physical_units else None
     for name in tree:
         try:
             unit = groupcat_units(name)
         except KeyError:
             continue
-        values = np.asarray(tree[name])
-        if physical_units:
-            for token in str(unit).split():
-                symbol, _, exponent = token.partition("**")
-                if symbol not in ("a", "h"):
-                    continue
-                power = Fraction(exponent or "1")
-                factor = hubble if symbol == "h" else scale.reshape((-1,) + (1,) * (values.ndim - 1))
-                values = values * factor ** float(power)
-                unit = unit / units.Unit(symbol) ** power
-        tree[name] = SimArray(values, unit)
+        tree[name] = _catalog_array(tree[name], unit, epoch)
     tree['a'] = scale
     h0 = 100 * hubble * units.km / units.s / units.Mpc
     tree['t'] = SimArray([get_t(cosmology['Omega0'], 1/a - 1, h0).in_units('Gyr') for a in scale], units.Gyr)
@@ -200,10 +219,10 @@ def _finish_evolution(tree, base_path, snap, source, physical_units):
 
 
 def galaxy_evolution(basePath: str, snap: int, subID: int,
-                     fields=('SnapNum', 'SubfindID'), physical_units: bool = True, *, _source=None) -> dict:
+                     fields=_GALAXY_FIELDS, physical_units: bool = True, *, _source=None) -> dict:
     """Return the SubLink main progenitor branch, starting at the selected subhalo."""
     fields = [fields] if isinstance(fields, str) else list(fields)
-    fields = list(dict.fromkeys(['SnapNum', 'SubfindID'] + fields))
+    fields = list(dict.fromkeys((*_GALAXY_FIELDS, *fields)))
     tree = (loadTree(basePath, snap, subID, fields, onlyMPB=True) if _source is None else
             _source.merger_tree(subID, fields, only_mpb=True))
     if tree is None:
@@ -261,48 +280,3 @@ def halo_evolution(basePath: str, snap: int, haloID: int, physical_units: bool =
             for k in fields}
     tree.update(HaloID=SimArray(hosts, groupcat_units('SubhaloGrNr')), SnapNum=snapshots)
     return _finish_evolution(tree, basePath, snap, _source, physical_units)
-
-
-def _physical_unit_mer(array: SimArray, basepath: str, snap: int, header=None) -> SimArray:
-    if header is None:
-        header = lambda number: loadHeader(basepath, number)
-    if isinstance(array, SimArray):
-        if 'h' in str(array.units):
-            units_strlist = str(array.units).split(' ')
-            for i in units_strlist:
-                if 'h' in i:
-                    h_strlist = i.split('**')
-                    if len(h_strlist) == 1:
-                        h_pow = 1
-                    else:
-                        if '/' in h_strlist[1]:
-                            h_pow = float(h_strlist[1].split('/')[0]) / float(
-                                h_strlist[1].split('/')[1]
-                            )
-                        else:
-                            h_pow = float(h_strlist[1])
-                    h_this = np.float64(header(snap)['HubbleParam'])
-                    array = array * h_this ** (h_pow)
-                    units_strlist.remove(i)
-                    array.units = units.Unit(" ".join(units_strlist))
-                    break
-        if 'a' in str(array.units) and 'mag' not in str(array.units):
-            units_strlist = str(array.units).split(' ')
-            for i in units_strlist:
-                if 'a' in i:
-                    a_strlist = i.split('**')
-                    if len(a_strlist) == 1:
-                        a_pow = 1
-                    else:
-                        if '/' in a_strlist[1]:
-                            a_pow = float(a_strlist[1].split('/')[0]) / float(
-                                a_strlist[1].split('/')[1]
-                            )
-                        else:
-                            a_pow = float(a_strlist[1])
-                    a_this = np.float64(header(snap)['Time'])
-                    array = array * a_this ** (a_pow)
-                    units_strlist.remove(i)
-                    array.units = units.Unit(" ".join(units_strlist))
-                    break
-    return array

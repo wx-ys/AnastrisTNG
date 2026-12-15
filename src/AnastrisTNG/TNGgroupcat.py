@@ -13,7 +13,7 @@ from pynbody.snapshot import new
 
 from AnastrisTNG.illustris_python.groupcat import gcPath, loadSingle, loadHalos, loadSubhalos, loadHeader
 from AnastrisTNG.illustris_python.snapshot import snapPath
-from AnastrisTNG.TNGload import concatenate_particle_arrays
+from .TNGload import _PARTICLE_ORDER, concatenate_particle_arrays
 from AnastrisTNG.TNGunits import RUN_DEFAULTS, groupcat_units, halo_pa_name, subhalo_pa_name
 
 
@@ -29,53 +29,25 @@ def simsnap_cover(f1, f2):
     f2 : simsnap
         The source simsnap providing the data.
     """
-    for i in f1:
-        del f1[i]
+    # A family can disappear entirely when replacing a selection. Clear its
+    # arrays before changing the slices, including fields unique to that family.
+    for key in f1.keys() + f1.family_keys():
+        del f1[key]
     f1._num_particles = len(f2)
-    if len(f2.dm) > 0:
-        f1._family_slice[family.get_family('dm')] = f2._family_slice[
-            family.get_family('dm')
-        ]
-        for i in f1.dm:
-            del f1.dm[i]
-    if len(f2.s) > 0:
-        f1._family_slice[family.get_family('star')] = f2._family_slice[
-            family.get_family('star')
-        ]
-        for i in f1.s:
-            del f1.s[i]
-    if len(f2.g) > 0:
-        f1._family_slice[family.get_family('gas')] = f2._family_slice[
-            family.get_family('gas')
-        ]
-        for i in f1.g:
-            del f1.g[i]
-    if len(f2.bh) > 0:
-        f1._family_slice[family.get_family('bh')] = f2._family_slice[
-            family.get_family('bh')
-        ]
-        for i in f1.bh:
-            del f1.bh[i]
-
+    f1._family_slice = f2._family_slice.copy()
+    if hasattr(f1, "_family_index_cached"):
+        del f1._family_index_cached
     f1._create_arrays(["pos", "vel"], 3)
     f1._create_arrays(["mass"], 1)
     f1._decorate()
-    if len(f1.dm) > 0:
-        for i in f2.dm:
-            f1.dm[i] = f2.dm[i]
-    if len(f1.s) > 0:
-        for i in f2.s:
-            f1.s[i] = f2.s[i]
-    if len(f1.g) > 0:
-        for i in f2.g:
-            f1.g[i] = f2.g[i]
-    if len(f1.bh) > 0:
-        for i in f2.bh:
-            f1.bh[i] = f2.bh[i]
+    for fam in f2.families():
+        source, target = f2[fam], f1[fam]
+        for key in source:
+            target[key] = source[key]
 
-    # ---- 覆盖后同步 lazy 索引 ----
-    f1._loaded_index = {fam: np.array(v, dtype=np.int64).copy()
-                        for fam, v in (getattr(f2, '_loaded_index', {}) or {}).items()}
+    indices = getattr(f2, "_loaded_index", None) or {}
+    f1._loaded_index = {fam: np.array(rows, dtype=np.int64, copy=True)
+                        for fam, rows in indices.items()}
 
 
 def simsnap_merge(f1, f2):
@@ -101,7 +73,7 @@ def simsnap_merge(f1, f2):
         gas=len(f1.g) + len(f2.g),
         dm=len(f1.dm) + len(f2.dm),
         bh=len(f1.bh) + len(f2.bh),
-        order='dm,star,gas,bh',
+        order=",".join(_PARTICLE_ORDER),
     )
     for fam in (family.star, family.dm, family.gas, family.bh):
         first, second, target = f1[fam], f2[fam], f3[fam]
@@ -127,45 +99,15 @@ def simsnap_merge(f1, f2):
 
 
 def get_parttype(particle_field):
-    particle_typeload = ''
-
-    if ('dm' in particle_field) or ('darkmatter' in particle_field):
-        if len(particle_typeload) > 0:
-            particle_typeload += ',dm'
-        else:
-            particle_typeload += 'dm'
-
-    if (
-        ('star' in particle_field)
-        or ('stars' in particle_field)
-        or ('stellar' in particle_field)
-    ):
-        if len(particle_typeload) > 0:
-            particle_typeload += ',star'
-        else:
-            particle_typeload += 'star'
-
-    if (
-        ('gas' in particle_field)
-        or ('g' in particle_field)
-        or ('cells' in particle_field)
-    ):
-        if len(particle_typeload) > 0:
-            particle_typeload += ',gas'
-        else:
-            particle_typeload += 'gas'
-
-    if (
-        ('bh' in particle_field)
-        or ('bhs' in particle_field)
-        or ('blackhole' in particle_field)
-        or ('blackholes' in particle_field)
-    ):
-        if len(particle_typeload) > 0:
-            particle_typeload += ',bh'
-        else:
-            particle_typeload += 'bh'
-    return particle_typeload
+    """Preserve substring matching for strings and exact matching for lists."""
+    aliases = {
+        "dm": ("dm", "darkmatter"),
+        "star": ("star", "stars", "stellar"),
+        "gas": ("gas", "g", "cells"),
+        "bh": ("bh", "bhs", "blackhole", "blackholes"),
+    }
+    return ",".join(name for name in _PARTICLE_ORDER
+                    if any(alias in particle_field for alias in aliases[name]))
 
 
 _MIRROR_RUN_NAMES = {label.casefold(): label for run in RUN_DEFAULTS for label in (run, run + "-Dark")}
@@ -300,75 +242,67 @@ def get_eps_Mdm(Snapshot, header=None):
         eps = SimArray(max_phys, units.kpc / units.h)
     return eps, SimArray(mass, 1e10 * units.Msol / units.h)
 
-def get_Subhalo_property(BasePath, Snap, subhaloID):
-
-    single = subhaloproperties(BasePath, Snap, subhaloID)
-    Subhalo = simdict.SimDict()
-
-    for i in single:
-        Subhalo[subhalo_pa_name(i)] = single[i]
-    Subhalo['ID'] = subhaloID
-    snapshot = get_Snapshot_property(BasePath, Snap)
-    for i in snapshot:
-        Subhalo[i] = snapshot[i]
-    return Subhalo
-
 
 def get_groupcatalogs_pa(Base, Snap):
-    groupcatalog = {}
-    groupcatalog['halo'] = _get_Halo_pa(Base, Snap)
-    groupcatalog['subhalo'] = _get_Subhalo_pa(Base, Snap)
-    return groupcatalog
+    """Discover local field names without requiring a row or a particle offset."""
+    fields = {"halo": [], "subhalo": []}
+    pending = {"halo": "Group", "subhalo": "Subhalo"}
+    chunk, count = 0, 1
+    while pending and chunk < count:
+        with h5py.File(gcPath(Base, Snap, chunk), "r") as file:
+            if chunk == 0:
+                header = file["Header"].attrs
+                count = int(header.get("NumFiles", 1))
+                if header.get("Ngroups_Total") == 0:
+                    pending.pop("halo")
+                if header.get("Nsubgroups_Total", header.get("Nsubhalos_Total")) == 0:
+                    pending.pop("subhalo")
+            for kind, group in list(pending.items()):
+                if group in file and len(file[group]):
+                    fields[kind] = list(file[group])
+                    del pending[kind]
+        chunk += 1
+    if pending:
+        raise KeyError(f"Missing catalogue groups: {', '.join(pending.values())}")
+    return fields
 
 
-def _get_Subhalo_pa(BasePath, Snap):
+def _object_properties(base, snap, number, fields, rename):
+    properties = simdict.SimDict()
+    for name, value in fields.items():
+        properties[rename(name)] = value
+    properties["ID"] = number
+    for name, value in get_Snapshot_property(base, snap).items():
+        properties[name] = value
+    return properties
 
-    return list(loadSingle(BasePath, Snap, subhaloID=1).keys())
 
-
-def _get_Halo_pa(BasePath, Snap):
-
-    return list(loadSingle(BasePath, Snap, HaloID=1).keys())
+def get_Subhalo_property(BasePath, Snap, subhaloID):
+    fields = subhaloproperties(BasePath, Snap, subhaloID)
+    return _object_properties(BasePath, Snap, subhaloID, fields, subhalo_pa_name)
 
 
 def get_Halo_property(BasePath, Snap, haloID):
-
-    single = haloproperties(BasePath, Snap, haloID)
-    Halo1 = simdict.SimDict()
-
-    for i in single:
-        Halo1[halo_pa_name(i)] = single[i]
-    Halo1['ID'] = haloID
-    snapshot = get_Snapshot_property(BasePath, Snap)
-    for i in snapshot:
-        Halo1[i] = snapshot[i]
-    return Halo1
+    fields = haloproperties(BasePath, Snap, haloID)
+    return _object_properties(BasePath, Snap, haloID, fields, halo_pa_name)
 
 
 def subhalosproperty(BasePath, Snap, fields):
-    subhalos = loadSubhalos(BasePath, Snap, fields=fields)
-    return subhalos
+    return loadSubhalos(BasePath, Snap, fields=fields)
 
 
 def halosproperty(BasePath, Snap, fields):
+    return loadHalos(BasePath, Snap, fields=fields)
 
-    halos = loadHalos(BasePath, Snap, fields=fields)
-    return halos
+
+def _catalog_with_units(fields):
+    """Local full rows require a known unit for every field."""
+    return {name: SimArray(value, groupcat_units(name)) for name, value in fields.items()}
 
 
 def subhaloproperties(BasePath, Snap, subhaloID):
-
-    single = loadSingle(BasePath, Snap, subhaloID=subhaloID)
-    for i in single:
-        single[i] = SimArray(single[i], groupcat_units(i))
-
-    return single
+    return _catalog_with_units(loadSingle(BasePath, Snap, subhaloID=subhaloID))
 
 
 def haloproperties(BasePath, Snap, haloID):
-
-    single = loadSingle(BasePath, Snap, haloID=haloID)
-    for i in single:
-        single[i] = SimArray(single[i], groupcat_units(i))
-
-    return single
+    return _catalog_with_units(loadSingle(BasePath, Snap, haloID=haloID))

@@ -31,15 +31,16 @@ from .illustris_python.snapshot import getSnapOffsets, snapPath
 from pynbody.array import SimArray
 from pynbody.family import get_family
 
-from .TNGunits import groupcat_units, parameter_all_Description, snapshot_pa_name, snapshot_units
+from .TNGunits import RUN_DEFAULTS as _RUN_DEFAULTS, groupcat_units, parameter_all_Description, snapshot_pa_name, snapshot_units
 from .TNGgroupcat import _check_mirror_header, local_snapshot_header
-from .TNGload import concatenate_particle_arrays
+from .TNGload import (
+    _CATALOG as CATALOG, _PART_TYPE as PART_TYPE, _ZOOM_PART_TYPE as ZOOM_PART_TYPE,
+    concatenate_particle_arrays, parttype_for_family as _family_name, pynbody_to_hdf as _pynbody_to_hdf,
+)
 from .TNGparticlecache import ParticleRowCache, missing_rows
 
-PART_TYPE = {"gas": 0, "dm": 1, "star": 4, "bh": 5}
-ZOOM_PART_TYPE = {**PART_TYPE, "dmlowres": 2, "tracer": 3}
 API_TYPE = {"gas": "gas", "dm": "dm", "star": "stars", "bh": "bhs"}
-CATALOG = {"Halo": "Group", "Subhalo": "Subhalo"}
+_SUPPORTED_RUNS = frozenset(_RUN_DEFAULTS)
 _CATALOG_RANGE_WORKERS = 3
 _CATALOG_RANGE_LIMIT = 1024**2
 _CATALOG_COUNTS_AND_INDICES = {"GroupFirstSub", "GroupLen", "GroupLenType", "GroupNsubs",
@@ -549,10 +550,39 @@ def temporary_path(destination):
         path.unlink(missing_ok=True)
 
 
-def write_json(path, value):
+@contextmanager
+def _atomic_write(path):
+    """Publish a complete resource only after its writer has closed and validated it."""
     with temporary_path(path) as tmp:
-        tmp.write_text(json.dumps(value), encoding="utf8")
+        yield tmp
         os.replace(tmp, path)
+
+
+def write_json(path, value):
+    with _atomic_write(path) as tmp:
+        tmp.write_text(json.dumps(value), encoding="utf8")
+
+
+@contextmanager
+def _cache_miss(path, *, lock=None, check_access=None):
+    """Readers need no locks. A waiting writer must recheck after acquiring the lock."""
+    if path.is_file():
+        yield False
+        return
+    if check_access is not None:
+        check_access()  # An offline miss must leave no directories or lock files.
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with lock if lock is not None else _cache_lock(path):
+        yield not path.is_file()
+
+
+def _initialize_database(path, schema, *, lock=None):
+    with _cache_miss(path, lock=lock) as missing:
+        if missing:
+            # Close SQLite before publishing the file, including on Windows.
+            with _atomic_write(path) as tmp, closing(sqlite3.connect(tmp)) as db:
+                db.executescript(schema)
+                db.commit()
 
 
 def align_rows(ids, wanted):
@@ -613,15 +643,19 @@ def _json_catalog_array(run, name, value, known_field):
 
 class ApiSource:
     def __init__(self, run, snap, cache_dir, local_dir, api_key, progress, offline):
-        self.original_illustris = re.fullmatch(r"Illustris-[1-3]", run) is not None
-        if not self.original_illustris and not re.fullmatch(r"TNG(?:50-[1-4]|100-[1-3]|300-[1-3]|-Cluster)", run):
+        if not isinstance(run, str):
+            raise TypeError("Expected a simulation name")
+        if run not in _SUPPORTED_RUNS:
             raise ValueError("Expected Illustris-1 through Illustris-3 or a supported full-physics TNG run")
+        self.original_illustris = run.startswith("Illustris-")
         last = 135 if self.original_illustris else 99
         if not isinstance(snap, (int, np.integer)) or not 0 <= snap <= last:
             raise ValueError(f"Expected a {run} snapshot number from 0 to {last}")
         validate_progress(progress)
         self.run, self.snap = run, int(snap)
         self.url = f"https://www.tng-project.org/api/{run}/snapshots/{snap}/"
+        if cache_dir is None:
+            cache_dir = Path.home() / ".cache" / "AnastrisTNG"
         self.root = Path(cache_dir).expanduser() / run / f"snap_{snap:03d}"
         self.local = os.fspath(Path(local_dir).expanduser()) if local_dir is not None else None
         self._local_header = local_snapshot_header(self.local, self.snap, expected_run=run) if self.local else {}
@@ -720,16 +754,12 @@ class ApiSource:
 
     def _json(self, directory, filename, endpoint, resource, validate):
         path = directory / filename
-        if path.is_file():
-            return json.loads(path.read_text(encoding="utf8"))
-        self._check_online(resource)
-        directory.mkdir(parents=True, exist_ok=True)
-        with _cache_lock(path):
-            if path.is_file():
-                return json.loads(path.read_text(encoding="utf8"))
-            value = self._fetch_json(endpoint, resource, validate)
-            write_json(path, value)
-            return value
+        with _cache_miss(path, check_access=lambda: self._check_online(resource)) as missing:
+            if missing:
+                value = self._fetch_json(endpoint, resource, validate)
+                write_json(path, value)
+                return value
+        return json.loads(path.read_text(encoding="utf8"))
 
     def _fetch_json(self, endpoint, resource, validate, *, catalog_fallback=False):
         def read(response):
@@ -766,17 +796,12 @@ class ApiSource:
         if self.offline and not local:
             return
         path = self.root / "objects.sqlite3"
-        if not path.is_file():
-            self.root.mkdir(parents=True, exist_ok=True)
-            with _cache_lock(path):
-                if not path.is_file():
-                    with temporary_path(path) as tmp:
-                        with closing(sqlite3.connect(tmp)) as db, db:
-                            db.execute("""CREATE TABLE metadata (
-                                kind TEXT, number INTEGER, name TEXT, value BLOB NOT NULL,
-                                PRIMARY KEY (kind, number, name)
-                            ) WITHOUT ROWID""")
-                        os.replace(tmp, path)
+        _initialize_database(path, """
+            CREATE TABLE metadata (
+                kind TEXT, number INTEGER, name TEXT, value BLOB NOT NULL,
+                PRIMARY KEY (kind, number, name)
+            ) WITHOUT ROWID
+        """)
         with closing(sqlite3.connect(path, timeout=30)) as db, db:
             db.execute("INSERT OR IGNORE INTO metadata VALUES (?, ?, ?, ?)",
                        (kind, int(number), name, value))
@@ -867,16 +892,11 @@ class ApiSource:
     @contextmanager
     def _block_database(path, *, writable):
         lock = _cache_lock(path)
-        if writable and not path.is_file():
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with lock:
-                if not path.is_file():
-                    with temporary_path(path) as tmp:
-                        with closing(sqlite3.connect(tmp)) as db:
-                            db.execute("CREATE TABLE file_info (id INTEGER PRIMARY KEY, size INTEGER, validator TEXT)")
-                            db.execute("CREATE TABLE blocks (start INTEGER PRIMARY KEY, data BLOB NOT NULL)")
-                            db.commit()
-                        os.replace(tmp, path)
+        if writable:
+            _initialize_database(path, """
+                CREATE TABLE file_info (id INTEGER PRIMARY KEY, size INTEGER, validator TEXT);
+                CREATE TABLE blocks (start INTEGER PRIMARY KEY, data BLOB NOT NULL);
+            """, lock=lock)
         uri = path.resolve().as_uri() + ("?mode=rw" if writable else "?mode=ro")
         with closing(sqlite3.connect(uri, uri=True)) as db:
             yield db, lock
@@ -952,45 +972,56 @@ class ApiSource:
         return [chunk, int(number - starts[chunk])]
 
     def _layout(self, path, read):
-        if not path.is_file():
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with _cache_lock(path):
-                if not path.is_file():
-                    write_json(path, read())
+        with _cache_miss(path) as missing:
+            if missing:
+                write_json(path, read())
         return json.loads(path.read_text(encoding="utf8"))
 
     def _column_file(self, path, endpoint, dataset, count, *, raw=False):
         def validate(file):
             if dataset not in file or file[dataset].shape[:1] != (count,):
                 raise RemoteDataError(f"Missing or incomplete {dataset} in {path.name}")
-        if not path.is_file():
-            self._check_online(dataset)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with _cache_lock(path):
-                if not path.is_file():
-                    with temporary_path(path) as tmp:
-                        if raw:
-                            with self._raw_file(endpoint) as source, h5py.File(tmp, "w") as dest:
-                                validate(source)
-                                column = source[dataset]
-                                target = dest.create_dataset(dataset, shape=column.shape, dtype=column.dtype)
-                                step = max(1, (8 * 1024**2) // (column.dtype.itemsize * int(np.prod(column.shape[1:]))))
-                                for start in range(0, count, step):
-                                    target[start:start+step] = column[start:start+step]
-                        else:
-                            self._stream(endpoint, dataset, tmp)
-                        with h5py.File(tmp, "r") as file:
-                            validate(file)
-                        os.replace(tmp, path)
+
+        def copy_column(tmp):
+            with self._raw_file(endpoint) as source, h5py.File(tmp, "w") as dest:
+                validate(source)
+                column = source[dataset]
+                target = dest.create_dataset(dataset, shape=column.shape, dtype=column.dtype)
+                row_bytes = column.dtype.itemsize * int(np.prod(column.shape[1:]))
+                step = max(1, (8 * 1024**2) // row_bytes)
+                for start in range(0, count, step):
+                    target[start:start+step] = column[start:start+step]
+
+        with _cache_miss(path, check_access=lambda: self._check_online(dataset)) as missing:
+            if missing:
+                with _atomic_write(path) as tmp:
+                    if raw:
+                        copy_column(tmp)
+                    else:
+                        self._stream(endpoint, dataset, tmp)
+                    with h5py.File(tmp, "r") as file:
+                        validate(file)
         with h5py.File(path, "r") as file:
             validate(file)
             return file[dataset][:]
 
     @staticmethod
+    def _validate_object(kind, number):
+        if kind not in CATALOG or not isinstance(number, (int, np.integer)) or number < 0:
+            raise ValueError("Expected Halo or Subhalo and a non-negative integer ID")
+
+    @staticmethod
+    def _valid_field_name(name):
+        return isinstance(name, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", name) is not None
+
+    @staticmethod
     def _field_names(fields):
-        if any(not isinstance(k, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", k) for k in fields):
-            raise ValueError("Expected HDF5 field names")
-        return list(dict.fromkeys(fields))
+        unique = {}
+        for name in fields:
+            if not ApiSource._valid_field_name(name):
+                raise ValueError("Expected HDF5 field names")
+            unique[name] = None
+        return list(unique)
 
     def catalog_columns(self, kind, fields):
         group = CATALOG[kind]
@@ -1400,9 +1431,8 @@ class ApiSource:
 
     def catalog(self, kind, number, *, field=None):
         """Return the full native catalogue row, or one native value when a field is given."""
-        if kind not in CATALOG or not isinstance(number, (int, np.integer)) or number < 0:
-            raise ValueError("Expected Halo or Subhalo and a non-negative integer ID")
-        if field is not None and (not isinstance(field, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", field)):
+        self._validate_object(kind, number)
+        if field is not None and not self._valid_field_name(field):
             raise KeyError(field)
         if (kind, number) in self._catalogs:
             row = self._catalogs[kind, number]
@@ -1774,8 +1804,7 @@ class ApiSource:
     def particles(self, kind, number, fields, *, counts=None):
         if kind == "Zoom":
             return self._zoom_particles(number, fields)
-        if kind not in CATALOG or not isinstance(number, (int, np.integer)) or number < 0:
-            raise ValueError("Expected Halo or Subhalo and a non-negative integer ID")
+        self._validate_object(kind, number)
         if counts is None:
             counts = self.particle_counts(kind, number)
         counts = self._particle_type_vector(counts, "counts")
@@ -1843,7 +1872,7 @@ class ApiLazyContext:
     """_loaded_index tracks the source object of each row across merges and masks."""
     def __init__(self, owner, source):
         self.owner, self.source = owner, source
-        self.names = {fam: {snapshot_pa_name(k): k for k in keys} for fam, keys in source.fields.items()}
+        self.names = {fam: _pynbody_to_hdf(keys) for fam, keys in source.fields.items()}
 
     def bind_to(self, owner):
         return ApiLazyContext(owner, self.source)
@@ -1851,12 +1880,16 @@ class ApiLazyContext:
     def loadable_keys(self, fam=None):
         if fam is None:
             return sorted(set().union(*self.names.values()))
-        return sorted(self.names.get(getattr(fam, "name", fam), {}))
+        return sorted(self.names.get(_family_name(fam), {}))
 
-    def load_array(self, name, fam=None):
-        families = self.owner.families() if fam is None else [get_family(getattr(fam, "name", fam))]
+    def _field_families(self, name, fam):
+        families = self.owner.families() if fam is None else [get_family(_family_name(fam))]
         if not families or any(name not in self.names[f.name] for f in families):
             raise OSError(f"No particle field {name} for this selection")
+        return families
+
+    def load_array(self, name, fam=None):
+        families = self._field_families(name, fam)
         loaded = []
         for family in families:
             key = self.names[family.name][name]
@@ -1909,9 +1942,7 @@ class ApiObjectContext(ApiLazyContext):
         return owner
 
     def load_array(self, name, fam=None):
-        families = self.owner.families() if fam is None else [get_family(getattr(fam, "name", fam))]
-        if not families or any(name not in self.names[f.name] for f in families):
-            raise OSError(f"No particle field {name} for this selection")
+        families = self._field_families(name, fam)
         with self._batch_lock:
             self.read_fields(self._batch_fields or self._missing_fields((name,), families))
 

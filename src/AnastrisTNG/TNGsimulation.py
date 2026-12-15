@@ -3,36 +3,55 @@ Load illustrisTNG data and process it.
 '''
 
 from copy import deepcopy
+from typing import List, Sequence as _Sequence
 
-from pynbody.snapshot import SimSnap, new
-from pynbody import filt
 import h5py
+import numpy as np
+from pynbody import filt, units
+from pynbody.analysis.angmom import calc_faceon_matrix
+from pynbody.array import SimArray
+from pynbody.family import get_family
+from pynbody.simdict import SimDict
+from pynbody.snapshot import SimSnap, new
 
-from AnastrisTNG.illustris_python.snapshot import (
-    getSnapOffsets,
-    loadSubset,
-    loadSubhalo,
-    snapPath,
-    loadOriginalZoom
+from ._gravity import cal_acceleration as _cal_acceleration, cal_potential as _cal_potential
+from .Anatools import ang_mom
+from .illustris_python.snapshot import getSnapOffsets, loadOriginalZoom, loadSubhalo, loadSubset, snapPath
+from .TNGgroupcat import (
+    get_groupcatalogs_pa as _catalog_fields, get_eps_Mdm, get_parttype, haloproperties, halosproperty,
+    loadSingle, local_snapshot_header, simsnap_cover, simsnap_merge, subhaloproperties, subhalosproperty,
 )
-from AnastrisTNG.TNGsnapshot import *
-from AnastrisTNG.TNGunits import *
-from AnastrisTNG.TNGmergertree import *
-from AnastrisTNG.Anatools import ang_mom
-from AnastrisTNG.TNGload import _TNGSimSnap, particle_id_dtype
-from AnastrisTNG.TNGsubhalo import Subhalos, Subhalo
-from AnastrisTNG.TNGhalo import Halos, Halo
-from AnastrisTNG.TNGgroupcat import (
-    get_eps_Mdm, get_parttype, haloproperties, halosproperty, loadSingle, local_snapshot_header,
-    simsnap_cover, simsnap_merge, subhaloproperties, subhalosproperty,
+from .TNGhalo import Halo, Halos
+from .TNGload import (
+    _CATALOG, _LazySnap, _PART_TYPE, _PARTICLE_ORDER, _TNGSimSnap, _ZOOM_PART_TYPE, particle_id_dtype,
 )
-from AnastrisTNG.pytreegrav import Accel, Potential, PotentialTarget, AccelTarget
+from .TNGmergertree import _GALAXY_FIELDS, _MERGER_FIELDS, galaxy_evolution, halo_evolution, merger_history
+from .TNGsnapshot import _apply_rotation, _center, _vel_center, _wrap_if_needed
+from .TNGsubhalo import Subhalo, Subhalos
+from .TNGunits import groupcat_units, parameter_all_Description, snapshot_pa_name, snapshot_units
+
+from .pytreegrav import Accel, AccelTarget, Potential, PotentialTarget
+# Preserve historical direct imports from TNGsimulation, including derived fields.
+from .TNGsnapshot import (
+    B_lum, B_mag, Basehalo, Halpha, K_lum, K_mag, MutableMapping, SubSnap, U_lum, U_mag, V_lum,
+    V_mag, XH, acc, age, be, c_n_sq, c_s, circularity, config, cosmology, cs, derived_array, em,
+    filepath, g_lum, g_mag, get_t, gravity_parallel, i_lum, i_mag, jc, jx, jy, mH2, mH2_BR06,
+    mH2_GK11, mH2_KMT13, mH2_SH03, mHI, mHI_BR06, mHI_GK11, mHI_KMT13, mHI_SH03, metals, mu, nH,
+    ne, p, phi, r_lum, r_mag, read_Snap_properties, rho_crit, t, tLB, temp, tform, z_lum, z_mag,
+)
+from .TNGunits import (
+    NamedTuple, NotneedtransGCPa, RUN_DEFAULTS, RunDefaults, UnitComvingLength, UnitLength,
+    UnitMass, UnitMassdTime, UnitNo, UnitPressure, UnitVel, halo_pa_name, illustrisTNGruns,
+    subhalo_pa_name,
+)
+from .TNGmergertree import Fraction, loadHeader, loadTree, lru_cache, maxPastMass
+from .Anatools import MoI_shape, fit_krotmax
 
 
 _BASE_FIELDS = ("Coordinates", "Velocities", "Masses", "ParticleIDs")
 
 
-class Snapshot(_TNGSimSnap):
+class Snapshot(_LazySnap):
     """
     This class represents a snapshot of simulated cosmological data, containing information about
     the snapshot itself, as well as data on halos and subhalos.
@@ -58,11 +77,8 @@ class Snapshot(_TNGSimSnap):
         Set TNG_API_KEY for uncached online reads.
         local_dir may point to an existing simulation output directory.
         """
-        from pathlib import Path
         from .TNGapi import ApiSource
 
-        if cache_dir is None:
-            cache_dir = Path.home() / ".cache" / "AnastrisTNG"
         source = ApiSource(run, snap, cache_dir, local_dir, api_key, progress, offline)
         return cls(source.local or str(source.root), snap, _source=source)
 
@@ -148,64 +164,32 @@ class Snapshot(_TNGSimSnap):
                 "groupcatalogs": _source.catalog_fields,
             }
             return
-        with h5py.File(snapPath(BasePath, Snap), 'r') as __file_pa:
-            __halo_pa = list(loadSingle(BasePath, Snap, haloID=1).keys())
-            __subhalo_pa = list(loadSingle(BasePath, Snap, subhaloID=1).keys())
-            self.loadable_parameters = {
-            'groupcatalogs': {
-                'halo': {
-                x: parameter_all_Description('groupcatalogs', 'halo', x)
-                for x in __halo_pa
-                },
-                'subhalo': {
-                # Retrieve a description of the parameter for the specified group catalog and subhalo.
-                x: parameter_all_Description('groupcatalogs', 'subhalo', x)
-                for x in __subhalo_pa
-                },
+        self._init_local_fields(BasePath, Snap)
+
+    def _init_local_fields(self, base, snap):
+        """Use the same HDF5 key order for descriptions and lazy field lookup."""
+        from .TNGload import _LazyCtx, _local_particle_fields
+
+        fields = _local_particle_fields(base, snap)
+
+        self.loadable_parameters = {
+            "groupcatalogs": {
+                kind: {key: parameter_all_Description("groupcatalogs", kind, key) for key in names}
+                for kind, names in _catalog_fields(base, snap).items()
             },
-            'snapshots': {},
-            }
-            if 'PartType0' in __file_pa:
-                self.loadable_parameters['snapshots']['gas'] = {
-                x: parameter_all_Description('snapshots', 'gas', x)
-                for x in list(__file_pa['PartType0'].keys())
-            }
-            if 'PartType4' in __file_pa:
-                self.loadable_parameters['snapshots']['star'] = {
-                x: parameter_all_Description('snapshots', 'star', x)
-                for x in list(__file_pa['PartType4'].keys())
-            }
-            if 'PartType1' in __file_pa:
-                self.loadable_parameters['snapshots']['dm'] = {
-                x: parameter_all_Description('snapshots', 'dm', x)
-                for x in list(__file_pa['PartType1'].keys())
-            }
-            if 'PartType5' in __file_pa:
-                self.loadable_parameters['snapshots']['bh'] = {
-                x: parameter_all_Description('snapshots', 'bh', x)
-                for x in list(__file_pa['PartType5'].keys())
-            }
-            # ---- lazy-load 支持 ----
-            from AnastrisTNG.TNGload import _LazyCtx
-            self._loaded_index = {f: np.array([], dtype=np.int64) for f in ('dm', 'gas', 'star', 'bh')}
-            self._lazy_ctx = _LazyCtx(self)
-            # 每 family -> HDF 字段集合(pynbody 名)。与上面 loadable_parameters 扫描同源,复用 __file_pa。
-            # 注意:一律用字符串 ('dm'/'gas'/'star'/'bh') 作 dict key(与 _loaded_index 一致)。
-            fam_hdf_keys = {}
-            fam_loadable = {}
-            for fam, ptnum in (('gas', 0), ('star', 4), ('dm', 1), ('bh', 5)):
-                group = 'PartType' + str(ptnum)
-                if group not in __file_pa:
-                    continue
-                keys = list(__file_pa[group].keys())
-                fam_hdf_keys[fam] = set(keys)
-                fam_loadable[fam] = [snapshot_pa_name(k) for k in keys]
-            try:
-                self._snap_offsets = getSnapOffsets(BasePath, Snap, 1, 'Group')['snapOffsets']
-            except Exception:
-                # 读不到 offsets 时仍允许构造 Snapshot(仅失去 lazy 能力),不破坏非 lazy 用法。
-                self._snap_offsets = None
-            self._lazy_ctx.set_snapshot_meta(BasePath, Snap, self._snap_offsets, fam_loadable, fam_hdf_keys)
+            "snapshots": {
+                family: {key: parameter_all_Description("snapshots", family, key) for key in keys}
+                for family, keys in fields.items()
+            },
+        }
+        try:
+            # Offsets are common to the snapshot. A one-group catalogue has only row 0.
+            offsets = getSnapOffsets(base, snap, 0, "Group")["snapOffsets"]
+        except (OSError, KeyError, IndexError, ValueError):
+            # Allow partial local outputs without usable group offsets.
+            offsets = None
+        self._lazy_ctx = _LazyCtx(self, base, snap, offsets, fields)
+
     @staticmethod
     def parameter_describe(table: str, contents: str, parameters: str) -> str:
         '''
@@ -234,7 +218,7 @@ class Snapshot(_TNGSimSnap):
     def galaxy_evolution(
         self,
         subID,
-        fields: List[str] = ['SnapNum', 'SubfindID'],
+        fields: _Sequence[str] = _GALAXY_FIELDS,
         physical_units: bool = True,
     ):
 
@@ -264,7 +248,7 @@ class Snapshot(_TNGSimSnap):
     def merger_history(
         self,
         subID,
-        fields: List[str] = ['SubfindID', 'SubhaloMassType', 'SnapNum'],
+        fields: _Sequence[str] = _MERGER_FIELDS,
         minMassRatio: float = 1e-10,
         massPartType: str = 'stars',
         physical_units: bool = True,
@@ -281,53 +265,40 @@ class Snapshot(_TNGSimSnap):
         )
 
     def halos_GC(self, fields: List[str]):
+        """Return one FoF catalogue column or a mapping of columns."""
+        return self._catalog_columns("Halo", fields)
+
+    def subhalos_GC(self, fields: List[str]):
+        """Return one subhalo catalogue column or a mapping of columns."""
+        return self._catalog_columns("Subhalo", fields)
+
+    def _catalog_columns(self, kind, fields):
         if isinstance(fields, str):
-            fields = list([fields])
-        if isinstance(fields, list):
-            halosGC = (self._source.catalog_columns("Halo", fields) if self._source is not None
-                       else halosproperty(self.properties['filedir'], self.snapshot, fields))
-            if len(fields) == 1:
-                try:
-                    hGC = SimArray(halosGC, groupcat_units(fields[0]))
-                    hGC.sim =self
-                    return hGC
-                except:
-                    return halosGC
-            for i in halosGC:
-                try:
-                    halosGC[i] = SimArray(halosGC[i], groupcat_units(i))
-                    halosGC[i].sim = self
-                except:
-                    continue
-            return halosGC
-        else:
+            fields = [fields]
+        if not isinstance(fields, list):
             print('fields must be a str or list of the parameter name!')
             return
 
-    def subhalos_GC(self, fields: List[str]):
-        if isinstance(fields, str):
-            fields = list([fields])
-        if isinstance(fields, list):
-            subhaloGC = (self._source.catalog_columns("Subhalo", fields) if self._source is not None
-                         else subhalosproperty(self.properties['filedir'], self.snapshot, fields))
-            if len(fields) == 1:
-                try:
-                    subGC = SimArray(subhaloGC, groupcat_units(fields[0]))
-                    subGC.sim = self
-                    return subGC
-                except:
-                    return subhaloGC
-            
-            for i in subhaloGC:
-                try:
-                    subhaloGC[i] = SimArray(subhaloGC[i], groupcat_units(i))
-                    subhaloGC[i].sim = self
-                except:
-                    continue
-            return subhaloGC
+        if self._source is None:
+            read = halosproperty if kind == "Halo" else subhalosproperty
+            data = read(self.properties["filedir"], self.snapshot, fields)
         else:
-            print('fields must be a str or list of the parameter name!')
-            return
+            data = self._source.catalog_columns(kind, fields)
+
+        def with_units(name, values):
+            # Whole-column queries allow unknown run-specific fields and counts.
+            try:
+                column = SimArray(values, groupcat_units(name))
+                column.sim = self
+                return column
+            except (KeyError, TypeError, ValueError):
+                return values
+
+        if len(fields) == 1:
+            return with_units(fields[0], data)
+        for name, values in data.items():
+            data[name] = with_units(name, values)
+        return data
 
     def load_GC(self):
         """
@@ -350,12 +321,13 @@ class Snapshot(_TNGSimSnap):
         read = haloproperties if kind == "Halo" else subhaloproperties
         return read(self.properties["filedir"], self.snapshot, number)
 
+    def _particles_for_merge(self, kind, number):
+        params = self.load_particle_para
+        params["particle_field"] = get_parttype(params["particle_field"].lower())
+        return self.load_particle(ID=number, groupType=kind, decorate=False, lazy=False)
+
     def _commit_particle_merge(self, merged):
         simsnap_cover(self, merged)
-        ind = np.empty(len(self), dtype='int8')
-        for index, family in enumerate(self.families()):
-            ind[self._get_family_slice(family)] = index
-        self._family_index_cached = ind
         self.subhalos.update()
         self.halos.update()
 
@@ -374,22 +346,14 @@ class Snapshot(_TNGSimSnap):
             first_sub, n_sub = int(catalog["GroupFirstSub"]), int(catalog["GroupNsubs"])
             if n_sub < 0 or (n_sub and not 0 <= first_sub < first_sub + n_sub <= self.properties["Subhalos_total"]):
                 raise ValueError(f"Invalid subhalo membership for Halo {haloID}")
-            self.load_particle_para['particle_field'] = self.load_particle_para[
-                'particle_field'
-            ].lower()
-            self.load_particle_para['particle_field'] = get_parttype(
-                self.load_particle_para['particle_field']
-            )
-            f = self.load_particle(ID=haloID, groupType='Halo', decorate=False, lazy=False)
-            # del self[self['HaloID']==haloID] del the loaded subhalo in this halo or overwrite it ?
+            f = self._particles_for_merge("Halo", haloID)
             if 'HaloID' in self:
-                subhaloIDover = set(self[self['HaloID'] == haloID]['SubhaloID'])
+                existing_subhalos = set(self[self['HaloID'] == haloID]['SubhaloID'])
             else:
-                subhaloIDover = set([])
-            if -1 in subhaloIDover:
-                subhaloIDover.remove(-1)
-            if len(subhaloIDover) > 0:
-                for sub_id in subhaloIDover:
+                existing_subhalos = set()
+            existing_subhalos.discard(-1)
+            if existing_subhalos:
+                for sub_id in existing_subhalos:
                     self._match_subhalo(f, sub_id)
                 keep_mask = self['HaloID'] != haloID
                 f1 = self[keep_mask]
@@ -461,13 +425,7 @@ class Snapshot(_TNGSimSnap):
             host_id = int(catalog["SubhaloGrNr"])
             if not 0 <= host_id < self.properties["Halos_total"]:
                 raise ValueError(f"Invalid FoF host {host_id} for Subhalo {subhaloID}")
-            self.load_particle_para['particle_field'] = self.load_particle_para[
-                'particle_field'
-            ].lower()
-            self.load_particle_para['particle_field'] = get_parttype(
-                self.load_particle_para['particle_field']
-            )
-            f = self.load_particle(ID=subhaloID, groupType='Subhalo', decorate=False, lazy=False)
+            f = self._particles_for_merge("Subhalo", subhaloID)
             if len(f):
                 f["HaloID"][:] = host_id
             fmerge = simsnap_merge(self, f)
@@ -480,25 +438,17 @@ class Snapshot(_TNGSimSnap):
             print('are not in the coordinate system in the original box.')
             print('New particles can not be loaded')
 
-    def loadable_keys(self, fam=None):
-        return self._lazy_ctx.loadable_keys(fam)
-
-    def _load_array(self, name, fam=None):
-        self._lazy_ctx.load_array(name, fam)
-
     def read_particle_field(self, ID, family, field, groupType="Subhalo"):
         """Read an independent column in snapshot units, e.g. (12, "star", "mass").
 
         Uses the same file order and disk cache as a standalone load_particle
         object. A cutout requests the field itself on a cache miss.
         """
-        from .TNGapi import CATALOG, PART_TYPE, ZOOM_PART_TYPE
-
-        if groupType not in (*CATALOG, "Zoom") or not isinstance(ID, (int, np.integer)) or ID < 0:
+        if groupType not in (*_CATALOG, "Zoom") or not isinstance(ID, (int, np.integer)) or ID < 0:
             raise ValueError("Expected Halo, Subhalo or Zoom and a non-negative integer ID")
         if groupType == "Zoom" and self.properties["run"] != "TNG-Cluster":
             raise ValueError("Zoom selections require TNG-Cluster")
-        families = ZOOM_PART_TYPE if groupType == "Zoom" else PART_TYPE
+        families = _ZOOM_PART_TYPE if groupType == "Zoom" else _PART_TYPE
         if family not in families:
             raise ValueError(f"Expected one of {', '.join(families)}")
         names = self.loadable_parameters["snapshots"].get(family, {})
@@ -522,7 +472,7 @@ class Snapshot(_TNGSimSnap):
                 if count:
                     values = data[key]
         elif self._source is None:
-            subset = getSnapOffsets(self.properties["filedir"], self.snapshot, ID, CATALOG[groupType])
+            subset = getSnapOffsets(self.properties["filedir"], self.snapshot, ID, _CATALOG[groupType])
             count = int(subset["lenType"][families[family]])
         else:
             counts = self._source.particle_counts(groupType, ID)
@@ -556,127 +506,10 @@ class Snapshot(_TNGSimSnap):
         if self._source is not None and groupType not in ("Halo", "Subhalo", "Zoom"):
             raise ValueError("Expected Halo, Subhalo or Zoom")
         if groupType == 'Zoom' and self._source is None:
-            subset = getSnapOffsets(self.properties['filedir'], self.snapshot, ID, 'Group')
+            f = self._read_local_zoom(ID, kwargs.get("order", self.load_particle_para["particle_field"]))
+            self._bind_particle_properties(f, groupType, ID)
+            return Halo(f) if decorate else f
 
-            # identify original halo ID and corresponding index
-            halo = loadSingle(self.properties['filedir'], self.snapshot, haloID=ID,)
-            assert 'GroupOrigHaloID' in halo, 'Error: loadOriginalZoom() only for the TNG-Cluster simulation.'
-            orig_index = np.where(subset['HaloIDs'] == halo['GroupOrigHaloID'])[0][0]
-            
-            lenType = subset['GroupsTotalLengthByType'][orig_index, :] +subset['OuterFuzzTotalLengthByType'][orig_index, :]
-            order = kwargs.get('order', self.load_particle_para['particle_field'])
-            f = new(
-                dm=int(lenType[1]),
-                star=int(lenType[4]),
-                gas=int(lenType[0]),
-                bh=int(lenType[5]),
-                order=order,
-                class_=_TNGSimSnap,
-            )
-
-            for party in self.load_particle_para['particle_field'].split(","):
-                if len(f[get_family(party)]) > 0:
-                    if len(self.load_particle_para[party + '_fields']) > 0:
-                        self.load_particle_para[party + '_fields'] = list(
-                            set(
-                                self.load_particle_para[party + '_fields']
-                                + self.load_particle_para['Basefields']
-                            )
-                        )
-                    else:
-                        self.load_particle_para[party + '_fields'] = list.copy(
-                            self.load_particle_para['Basefields']
-                        )
-                    if party == 'dm':
-                        if 'Masses' in self.load_particle_para[party + '_fields']:
-                            self.load_particle_para[party + '_fields'].remove('Masses')
-                        loaddata = loadOriginalZoom(self.properties['filedir'], self.snapshot, ID, party, self.load_particle_para[party + '_fields'])
-                        for i in self.load_particle_para[party + '_fields']:
-                            f.dm[snapshot_pa_name(i)] = SimArray(
-                                loaddata[i], snapshot_units(i)
-                            )
-                        if 'Masses' in self.load_particle_para['Basefields']:
-                            f.dm['mass'] = self.properties['Mdm'].in_units(
-                                snapshot_units('Masses')
-                            ) * np.ones(len(f.dm))
-                            self.load_particle_para[party + '_fields'].append('Masses')
-                        f.dm[groupType + 'ID'] = SimArray(
-                            ID * np.ones(len(f.dm)).astype(np.int32)
-                        )
-                        if groupType == 'Halo':
-                            f.dm['SubhaloID'] = SimArray(
-                                -1 * np.ones(len(f.dm)).astype(np.int32)
-                            )
-                        else:
-                            f.dm['HaloID'] = SimArray(
-                                -1 * np.ones(len(f.dm)).astype(np.int32)
-                            )
-
-                    if party == 'star':
-                        loaddata = loadOriginalZoom(self.properties['filedir'], self.snapshot, ID, party, self.load_particle_para[party + '_fields'])
-                        for i in self.load_particle_para[party + '_fields']:
-                            f.s[snapshot_pa_name(i)] = SimArray(
-                                loaddata[i], snapshot_units(i)
-                            )
-                        f.s[groupType + 'ID'] = SimArray(
-                            ID * np.ones(len(f.s)).astype(np.int32)
-                        )
-                        if groupType == 'Halo':
-                            f.s['SubhaloID'] = SimArray(
-                                -1 * np.ones(len(f.s)).astype(np.int32)
-                            )
-                        else:
-                            f.s['HaloID'] = SimArray(
-                                -1 * np.ones(len(f.s)).astype(np.int32)
-                            )
-
-                    if party == 'gas':
-                        loaddata =loadOriginalZoom(self.properties['filedir'], self.snapshot, ID, party, self.load_particle_para[party + '_fields'])
-                        for i in self.load_particle_para[party + '_fields']:
-                            f.g[snapshot_pa_name(i)] = SimArray(
-                                loaddata[i], snapshot_units(i)
-                            )
-                        f.g[groupType + 'ID'] = SimArray(
-                            ID * np.ones(len(f.g)).astype(np.int32)
-                        )
-                        if groupType == 'Halo':
-                            f.g['SubhaloID'] = SimArray(
-                                -1 * np.ones(len(f.g)).astype(np.int32)
-                            )
-                        else:
-                            f.g['HaloID'] = SimArray(
-                                -1 * np.ones(len(f.g)).astype(np.int32)
-                            )
-
-                    if party == 'bh':
-                        loaddata = loadOriginalZoom(self.properties['filedir'], self.snapshot, ID, party, self.load_particle_para[party + '_fields'])
-                        for i in self.load_particle_para[party + '_fields']:
-                            f.bh[snapshot_pa_name(i)] = SimArray(
-                                loaddata[i], snapshot_units(i)
-                            )
-                        f.bh[groupType + 'ID'] = SimArray(
-                            ID * np.ones(len(f.bh)).astype(np.int32)
-                        )
-                        if groupType == 'Halo':
-                            f.bh['SubhaloID'] = SimArray(
-                                -1 * np.ones(len(f.bh)).astype(np.int32)
-                            )
-                        else:
-                            f.bh['HaloID'] = SimArray(
-                                -1 * np.ones(len(f.bh)).astype(np.int32)
-                            )
-                        
-            f.properties = deepcopy(self.properties)
-            for i in f.properties:
-                if isinstance(f.properties[i], SimArray):
-                    f.properties[i].sim = f
-            f._filename = self.filename + '_' + groupType + '_' + str(ID)
-            if decorate:
-                return Halo(f)
-            return f
-            
-            
-            
         families = self.load_particle_para['particle_field'].split(',')
         order = kwargs.get('order', ','.join(families))
         deferred = self._source is not None and (lazy or groupType == "Zoom")
@@ -686,11 +519,7 @@ class Snapshot(_TNGSimSnap):
         else:
             f = self._read_particle_fields(ID, groupType, families, order)
         f._source = self._source
-        f.properties = deepcopy(self.properties)
-        for value in f.properties.values():
-            if isinstance(value, SimArray):
-                value.sim = f
-        f._filename = self.filename + '_' + groupType + '_' + str(ID)
+        self._bind_particle_properties(f, groupType, ID)
         if deferred:
             base = self.load_particle_para['Basefields']
             explicit = [] if lazy and tuple(base) == _BASE_FIELDS else list(base)
@@ -703,19 +532,57 @@ class Snapshot(_TNGSimSnap):
             return Halo(f, defer_catalog=groupType == 'Zoom')
         return f
 
+    def _bind_particle_properties(self, f, groupType, ID):
+        f.properties = deepcopy(self.properties)
+        for value in f.properties.values():
+            if isinstance(value, SimArray):
+                value.sim = f
+        f._filename = self.filename + '_' + groupType + '_' + str(ID)
+
+    def _read_local_zoom(self, ID, order):
+        """Load both FoF and outer-fuzz particles from one original TNG-Cluster zoom."""
+        base = self.properties["filedir"]
+        offsets = getSnapOffsets(base, self.snapshot, ID, "Group")
+        halo = loadSingle(base, self.snapshot, haloID=ID)
+        if "GroupOrigHaloID" not in halo:
+            raise AssertionError("Error: loadOriginalZoom() only for the TNG-Cluster simulation.")
+        row = np.flatnonzero(offsets["HaloIDs"] == halo["GroupOrigHaloID"])[0]
+        lengths = offsets["GroupsTotalLengthByType"][row] + offsets["OuterFuzzTotalLengthByType"][row]
+        counts = {fam: int(lengths[_PART_TYPE[fam]]) for fam in _PARTICLE_ORDER}
+        f = new(order=order, class_=_TNGSimSnap, **counts)
+        params = self.load_particle_para
+        for family in params["particle_field"].split(","):
+            particles = f[get_family(family)]
+            if not len(particles):
+                continue
+            # The public configuration records the expanded fields after a zoom read.
+            key = family + "_fields"
+            fields = (list(set(params[key] + params["Basefields"])) if params[key]
+                      else params["Basefields"].copy())
+            params[key] = fields
+            if family == "dm" and "Masses" in fields:
+                fields.remove("Masses")
+            data = loadOriginalZoom(base, self.snapshot, ID, family, fields)
+            for name in fields:
+                particles[snapshot_pa_name(name)] = SimArray(data[name], snapshot_units(name))
+            if family == "dm" and "Masses" in params["Basefields"]:
+                particles["mass"] = self.properties["Mdm"].in_units(snapshot_units("Masses")) * np.ones(len(particles))
+                fields.append("Masses")
+            particles["ZoomID"] = SimArray(np.full(len(particles), ID, dtype=np.int32))
+            particles["HaloID"] = SimArray(np.full(len(particles), -1, dtype=np.int32))
+        return f
+
     def _read_particle_fields(self, ID, groupType, families, order):
-        from .TNGload import _LazySnap
         fields = {fam: list(dict.fromkeys(self.load_particle_para['Basefields'] +
                                           self.load_particle_para[fam + '_fields']))
                   for fam in families}
         dm_mass = 'Masses' in fields.get('dm', [])
         if dm_mass:
             fields['dm'].remove('Masses')
-        pt = {'dm': 1, 'star': 4, 'gas': 0, 'bh': 5}
         if self._source is None:
             subset = getSnapOffsets(self.properties['filedir'], self.snapshot, ID,
                                     'Group' if groupType == 'Halo' else 'Subhalo')
-            counts = {fam: int(subset['lenType'][pt[fam]]) for fam in families}
+            counts = {fam: int(subset['lenType'][_PART_TYPE[fam]]) for fam in families}
             data = {fam: loadSubset(self.properties['filedir'], self.snapshot, fam,
                                     names, subset=subset) for fam, names in fields.items()
                     if counts[fam] and names}
@@ -727,7 +594,7 @@ class Snapshot(_TNGSimSnap):
             counts = {fam: len(data[fam]['ParticleIDs']) if fam in data else 0 for fam in families}
 
         f = new(order=order, class_=_LazySnap,
-                **{fam: counts.get(fam, 0) for fam in pt})
+                **{fam: counts.get(fam, 0) for fam in _PARTICLE_ORDER})
         other = 'Subhalo' if groupType == 'Halo' else 'Halo'
         for fam, count in counts.items():
             if not count:
@@ -742,7 +609,7 @@ class Snapshot(_TNGSimSnap):
             particles[groupType + 'ID'] = np.full(count, ID, dtype=np.int32)
             particles[other + 'ID'] = np.full(count, -1, dtype=np.int32)
             if self._source is None:
-                offset = int(subset['offsetType'][pt[fam]])
+                offset = int(subset['offsetType'][_PART_TYPE[fam]])
                 f._loaded_index[fam] = np.arange(offset, offset + count, dtype=np.int64)
             else:
                 origin = int(ID) if groupType == 'Halo' else -1 - int(ID)
@@ -755,44 +622,14 @@ class Snapshot(_TNGSimSnap):
         Calculate the acceleration of specific position.
         """
 
-        try:
-            eps = self.properties.get('eps', 0)
-        except:
-            eps = 0
-        if eps == 0:
-            print('Calculate the gravity without softening length')
-        accelr = AccelTarget(
-            targetpos,
-            self['pos'].view(np.ndarray),
-            self['mass'].view(np.ndarray),
-            np.repeat(eps, len(targetpos)).view(np.ndarray),
-        )
-        acc = SimArray(
-            accelr, units.G * self['mass'].units / self['pos'].units / self['pos'].units
-        )
-        acc.sim = self
-        return acc
+        return _cal_acceleration(self, targetpos)
 
     def target_potential(self, targetpos: np.ndarray) -> SimArray:
         """
-        Calculate the potential of specificc position.
+        Calculate the potential of a specific position.
         """
 
-        try:
-            eps = self.properties.get('eps', 0)
-        except:
-            eps = 0
-        if eps == 0:
-            print('Calculate the gravity without softening length')
-        pot = PotentialTarget(
-            targetpos,
-            self['pos'].view(np.ndarray),
-            self['mass'].view(np.ndarray),
-            np.repeat(eps, len(targetpos)).view(np.ndarray),
-        )
-        phi = SimArray(pot, units.G * self['mass'].units / self['pos'].units)
-        phi.sim = self
-        return phi
+        return _cal_potential(self, targetpos)
 
     def wrap(self, boxsize=None, convention='center'):
 
@@ -806,20 +643,7 @@ class Snapshot(_TNGSimSnap):
         """
         Check if any particle lay on the edge of the box.
         """
-        if (self['x'].max() - self['x'].min()) > (self.boxsize / 2):
-            print('On the edge of the box, move to center')
-            self.wrap()
-            return
-        if (self['y'].max() - self['y'].min()) > (self.boxsize / 2):
-            print('On the edge of the box, move to center')
-            self.wrap()
-            return
-        if (self['z'].max() - self['z'].min()) > (self.boxsize / 2):
-            print('On the edge of the box, move to center')
-            self.wrap()
-            return
-
-        return
+        _wrap_if_needed(self, self.boxsize)
 
     def __repr__(self):
         return "<Snapshot \"" + self.filename + "\" len=" + str(len(self)) + ">"
@@ -827,17 +651,12 @@ class Snapshot(_TNGSimSnap):
     def __getattr__(self, name):
         try:
             return super().__getattr__(name)
-        except:
+        except AttributeError:
             pass
-
         try:
             return self.properties[name]
-        except:
-            pass
-
-        raise AttributeError(
-            "%r object has no attribute %r" % (type(self).__name__, name)
-        )
+        except KeyError:
+            raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}") from None
 
     def __set_Snapshot_property(self, BasePath: str, Snap: int):
         """
@@ -860,7 +679,7 @@ class Snapshot(_TNGSimSnap):
 
     def __set_load_particle(self):
         pa = {}
-        pa['particle_field'] = 'dm,star,gas,bh'
+        pa['particle_field'] = ",".join(_PARTICLE_ORDER)
         pa['Basefields'] = list(_BASE_FIELDS)
         pa['star_fields'] = []
         pa['gas_fields'] = []
@@ -898,7 +717,7 @@ class Snapshot(_TNGSimSnap):
             self.__phi.convert_units(self['phi'].units)
             self.__phi += phi
 
-        if 'acc' in self:
+        if pos is not None and 'acc' in self:
             theacc = self.target_acceleration(np.array([[0, 0, 0], pos]))[1]
             self['acc'] -= theacc
             self.__acc.convert_units(self['acc'].units)
@@ -925,27 +744,9 @@ class Snapshot(_TNGSimSnap):
         ``r_cal`` The size of the sphere to use for the velocity calculate
 
         '''
-        if pos == None:
+        if pos is None:
             pos = self.center(mode)
-
-        cen = self.s[filt.Sphere(r_cal, pos)]
-        if len(cen) < 5:
-            # fall-back to DM
-            cen = self.dm[filt.Sphere(r_cal, pos)]
-        if len(cen) < 5:
-            # fall-back to gas
-            cen = self.g[filt.Sphere(r_cal, pos)]
-        if len(cen) < 5:
-            cen = self[filt.Sphere(r_cal, pos)]
-        if len(cen) < 5:
-            # very weird snapshot, or mis-centering!
-            print('May mis-centering! Try using other mode to get the center pos')
-            raise ValueError("Insufficient particles around center to get velocity")
-
-        vcen = (cen['vel'].transpose() * cen['mass']).sum(axis=1) / cen['mass'].sum()
-        vcen.units = cen['vel'].units
-
-        return vcen
+        return _vel_center(self, pos, r_cal, warn=True)
 
     def center(self, mode: str = 'ssc'):
         '''
@@ -968,26 +769,7 @@ class Snapshot(_TNGSimSnap):
         halo is already near the origin. The box is then wrapped so that halos on the edge
         of the box are handled correctly.
         '''
-        if mode == 'pot':
-            #   if 'phi' not in self.keys():
-            #      phi=self['phi']
-            i = self["phi"].argmin()
-            return self["pos"][i].copy()
-        if mode == 'com':
-            return self.mean_by_mass('pos')
-        if mode == 'ssc':
-            from pynbody.analysis.halo import shrink_sphere_center
-
-            return shrink_sphere_center(self)
-        if mode == 'hyb':
-            #    if 'phi' not in self.keys():
-            #       phi=self['phi']
-            from pynbody.analysis.halo import hybrid_center
-
-            return hybrid_center(self)
-        print('No such mode')
-
-        return
+        return _center(self, mode)
 
     def ang_mom_vec(self, alignwith: str = 'all', rmax=None):
         alignwith = alignwith.lower()
@@ -1011,30 +793,17 @@ class Snapshot(_TNGSimSnap):
         return angmom
 
     def face_on(self, **kwargs):
-        mode = kwargs.get('mode', 'ssc')
-        alignwith = kwargs.get('alignwith', 'all')
-        rmax = kwargs.get('rmax', None)
-        shift = kwargs.get('shift', True)
-        alignmode = kwargs.get('alignmode', 'jc')
-
+        mode = kwargs.get("mode", "ssc")
         self.check_boundary()
         pos_center = self.center(mode=mode)
         vel_center = self.vel_center(mode=mode)
-
         self.ancestor.shift(pos=pos_center, vel=vel_center)
-        if alignmode == 'jc':
-            angmom = self.ang_mom_vec(alignwith=alignwith, rmax=rmax)
-        elif alignmode == 'jabs':
-            angmom = self.ang_mom_vec(alignwith=alignwith, rmax=rmax)
-        else:
-            angmom = self.ang_mom_vec(alignwith=alignwith, rmax=rmax)
-
-        trans = calc_faceon_matrix(angmom)
-        if shift:
-            self._transform(trans)
-        else:
+        # Snapshot has always used angular momentum for every alignmode.
+        angmom = self.ang_mom_vec(alignwith=kwargs.get("alignwith", "all"), rmax=kwargs.get("rmax"))
+        matrix = calc_faceon_matrix(angmom)
+        if not kwargs.get("shift", True):
             self.ancestor.shift(pos=-pos_center, vel=-vel_center)
-            self._transform(trans)
+        _apply_rotation(self, matrix)
 
     @property
     def GC_loaded_Subhalo(self):

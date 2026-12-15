@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=61.0", "wheel"]
+requires = ["setuptools>=62.6.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -17,20 +17,7 @@ classifiers = [
   "License :: OSI Approved :: MIT License",
   "Operating System :: OS Independent",
 ]
-dependencies = [
-  "h5py",
-  "filelock>=3.12.3",
-  "python-dotenv",
-  "numba",
-  "numpy",
-  "pynbody>=1.4.0",
-  "scipy",
-  "six",
-  "tqdm",
-  "Cython<=0.29.35; python_version == '3.8'",
-  "numpy>=1.21.6,<1.26; python_version == '3.8'",
-]
-dynamic = ["version"]
+dynamic = ["version", "dependencies"]
 
 [project.urls]
 Homepage = "https://github.com/wx-ys/AnastrisTNG"
@@ -45,3 +32,4 @@ where = ["src"]
 
 [tool.setuptools.dynamic]
 version = {attr = "AnastrisTNG.__version__"}
+dependencies = {file = ["requirements.txt"]}

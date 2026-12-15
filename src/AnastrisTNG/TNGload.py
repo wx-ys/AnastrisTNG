@@ -5,6 +5,8 @@ SimSnap subclasses that override _load_array / loadable_keys. _LazyCtx is the
 shared read logic keyed on per-family original file row indices (_loaded_index).
 """
 
+from warnings import warn as _warn
+
 import numpy as np
 from pynbody import units
 from pynbody.snapshot import SimSnap
@@ -13,7 +15,13 @@ from AnastrisTNG.illustris_python.snapshot import loadSubset, snapPath
 from AnastrisTNG.illustris_python.util import partTypeNum
 from AnastrisTNG.TNGunits import snapshot_pa_name, snapshot_units
 
-_FAMILY_ORDER = ['dm', 'gas', 'star', 'bh']
+# HDF5 numbering is defined by the bundled reader. Public API iteration,
+# lazy dtype precedence and selection order are separate contracts.
+_PART_TYPE = {name: partTypeNum(name) for name in ("gas", "dm", "star", "bh")}
+_ZOOM_PART_TYPE = {**_PART_TYPE, **{name: partTypeNum(name) for name in ("dmlowres", "tracer")}}
+_CATALOG = {"Halo": "Group", "Subhalo": "Subhalo"}
+_FAMILY_ORDER = ("dm", "gas", "star", "bh")
+_PARTICLE_ORDER = ("dm", "star", "gas", "bh")
 
 
 def particle_id_dtype(arrays):
@@ -57,6 +65,42 @@ def pynbody_to_hdf(hdf_keys):
     return m
 
 
+def _local_particle_fields(base, snap):
+    """Read one schema per family, in the historical public display order."""
+    import h5py
+    from .illustris_python.snapshot import getNumPart
+
+    types = {family: _PART_TYPE[family] for family in ("gas", "star", "dm", "bh")}
+    fields = {}
+
+    def collect(file, families):
+        for family in families:
+            group = f"PartType{types[family]}"
+            if group in file:
+                fields[family] = tuple(file[group])
+
+    with h5py.File(snapPath(base, snap), "r") as file:
+        collect(file, types)
+        header = file["Header"].attrs
+        count = int(header.get("NumFilesPerSnapshot", 1))
+        if count <= 1 or len(fields) == len(types) or "NumPart_Total" not in header:
+            return fields
+        totals = getNumPart(header)
+
+    pending = {family for family, pt in types.items() if totals[pt] and family not in fields}
+    for chunk in range(1, count):
+        if not pending:
+            break
+        try:
+            with h5py.File(snapPath(base, snap, chunk), "r") as file:
+                collect(file, pending)
+        except FileNotFoundError:
+            # A partial local output still supports reads from its available prefix.
+            break
+        pending.difference_update(fields)
+    return {family: fields[family] for family in types if family in fields}
+
+
 def _first_field_spec(basepath, snap, parttype, field):
     """Read metadata from the first chunk containing this particle type."""
     import h5py
@@ -74,56 +118,25 @@ def _first_field_spec(basepath, snap, parttype, field):
 class _LazyCtx:
     """Read logic for a lazily-loaded snapshot. `owner` is the SimSnap being read."""
 
-    def __init__(self, owner):
+    def __init__(self, owner, basepath, snap, snap_offsets, fields):
         self._owner = owner
-        self._basepath = None
-        self._snap = None
-        self._snap_offsets = None          # shape (6, nfiles)
-        self._loadable_family_keys = {}    # Family -> [pynbody names]
-        self._family_hdf_keys = {}         # Family -> set(HDF names)
-        self._pynbody_to_hdf = {}
-
-    def set_snapshot_meta(self, basepath, snap, snap_offsets,
-                          loadable_family_keys, family_hdf_keys):
         self._basepath = basepath
         self._snap = snap
         self._snap_offsets = snap_offsets
-        self._loadable_family_keys = loadable_family_keys
-        self._family_hdf_keys = family_hdf_keys
-        all_hdf = set()
-        for keys in family_hdf_keys.values():
-            all_hdf |= keys
-        self._pynbody_to_hdf = pynbody_to_hdf(all_hdf)
+        self._family_hdf_keys = {family: tuple(keys) for family, keys in fields.items()}
+        self._pynbody_to_hdf = {}
+        for family, keys in self._family_hdf_keys.items():
+            for name, key in pynbody_to_hdf(keys).items():
+                self._pynbody_to_hdf.setdefault(name, {})[family] = key
 
     def bind_to(self, new_owner):
-        c = _LazyCtx(new_owner)
-        c.set_snapshot_meta(self._basepath, self._snap, self._snap_offsets,
-                            self._loadable_family_keys, self._family_hdf_keys)
-        return c
-
-    @staticmethod
-    def _families():
-        return _FAMILY_ORDER
-
-    def _fam_name(self, fam):
-        """Normalize a Family object (from the framework) or a parttype string to a string."""
-        return getattr(fam, 'name', fam)
-
-    def _hdf_name(self, name):
-        return self._pynbody_to_hdf.get(name, name)
-
-    def _field_exists_for_family(self, fam, hdf_name):
-        keys = self._family_hdf_keys.get(fam, set())
-        return hdf_name in keys
+        return _LazyCtx(new_owner, self._basepath, self._snap, self._snap_offsets, self._family_hdf_keys)
 
     def _field_units(self, hdf_name):
         try:
             return snapshot_units(hdf_name)
         except KeyError:
             return units.no_unit
-
-    def _field_spec(self, fam, hdf_name):
-        return _first_field_spec(self._basepath, self._snap, parttype_for_family(fam), hdf_name)
 
     def _gather(self, fam, hdf_name, index_array):
         if len(index_array) == 0:
@@ -146,48 +159,72 @@ class _LazyCtx:
 
     def loadable_keys(self, fam=None):
         if fam is None:
-            res = []
-            for _, v in self._loadable_family_keys.items():
-                res += v
-            return sorted(set(res))
-        return self._loadable_family_keys.get(self._fam_name(fam), [])
+            return sorted(self._pynbody_to_hdf)
+        keys = self._family_hdf_keys.get(parttype_for_family(fam), ())
+        return [snapshot_pa_name(key) for key in keys]
+
+    def _hdf_name(self, name, family):
+        columns = self._pynbody_to_hdf.get(name, {})
+        if family is not None:
+            return columns.get(family, name)
+
+        # Resolve against current rows, since a merge can change the selection.
+        indices = self._owner._loaded_index
+        active = [key for fam, key in columns.items() if len(indices.get(fam, ()))]
+        if len(set(active)) > 1:
+            _warn(f"Ambiguous field {name!r} maps to {active}. "
+                  "Read each particle family separately before requesting the global array.",
+                  RuntimeWarning, stacklevel=3)
+        # Preserve the previous last-column precedence for global reads.
+        return active[-1] if active else next(reversed(columns.values()), name)
 
     def load_array(self, name, fam=None):
-        hdf_name = self._hdf_name(name)
-        fam_str = self._fam_name(fam)          # None, or 'dm'/'gas'/'star'/'bh' (string key)
-        if fam_str is None:
-            target = self._owner
-            fams = self._families()            # ['dm','gas','star','bh']
-        else:
-            target = self._owner[fam]          # fam is a Family (framework) — indexing works
-            fams = [fam_str]
-
-        dtype = ndim = None
-        for fami in fams:
-            if fami in self._family_hdf_keys and self._field_exists_for_family(fami, hdf_name):
-                dtype, ndim = self._field_spec(fami, hdf_name)
+        fam_str = parttype_for_family(fam)
+        target = self._owner if fam_str is None else self._owner[fam]
+        fams = _FAMILY_ORDER if fam_str is None else (fam_str,)
+        hdf_name = self._hdf_name(name, fam_str)
+        for family in fams:
+            if hdf_name in self._family_hdf_keys.get(family, ()):
+                dtype, ndim = _first_field_spec(self._basepath, self._snap, family, hdf_name)
                 break
-        if dtype is None:
+        else:
             raise OSError("No such array on disk: %s" % name)
 
-        target._create_array(name, ndim, dtype=dtype)
-        u = self._field_units(hdf_name)
-        if u is not units.no_unit:
-            target[name].units = u
+        def allocate():
+            unit = self._field_units(hdf_name)
+            target._create_array(name, ndim, dtype=dtype)
+            array = target[name]
+            if unit is not units.no_unit:
+                array.units = unit
+            return array
 
-        for fami in fams:
-            if fami not in self._owner._loaded_index:
-                continue
-            idx = self._owner._loaded_index[fami]
-            if not self._field_exists_for_family(fami, hdf_name):
-                continue
-            vals = self._gather(fami, hdf_name, idx)
-            if vals is None:
-                continue
-            if fam_str is None:
-                self._owner[name][self._owner._family_slice[_family_obj(fami)]] = vals
-            else:
-                target[name][:] = vals
+        indices = self._owner._loaded_index
+        if fam_str is not None:
+            # Creating the last family can promote all siblings to one array.
+            # Finish the read first so a failure cannot trigger that promotion.
+            values = self._gather(fam_str, hdf_name, indices[fam_str]) if fam_str in indices else None
+            array = allocate()
+            if values is not None:
+                array[:] = values
+            return
+
+        # Stream into the final array one family at a time. Track all names
+        # created by pynbody, including the component aliases of vector fields.
+        existing = set(target.keys())
+        array = allocate()
+        created = set(target.keys()) - existing
+        try:
+            for family in fams:
+                if family not in indices or hdf_name not in self._family_hdf_keys.get(family, ()):
+                    continue
+                values = self._gather(family, hdf_name, indices[family])
+                if values is not None:
+                    array[target._family_slice[_family_obj(family)]] = values
+                    del values  # Release this family before gathering the next.
+        except BaseException:
+            for key in created:
+                del target[key]
+            raise
 
 
 def _family_obj(name):
@@ -204,7 +241,7 @@ class _TNGSimSnap(SimSnap):
 
 
 class _LazySnap(_TNGSimSnap):
-    """A lightweight SimSnap that lazily reads particle fields from the TNG file."""
+    """Common pynbody field hooks for standalone and merged TNG snapshots."""
 
     def __init__(self):
         super().__init__()
