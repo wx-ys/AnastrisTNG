@@ -46,3 +46,5 @@ The 14 first-party Python files form an acyclic graph. The other two package tre
 10. Reproduced false negatives for adjacent IDs above 2^53 and wraparound in tracer outputs. Eight focused tests cover offline mirrors, both signedness directions, mixed shards, multiprocessing, representable legacy dtypes and reverse lookup.
 
 11. Reproduced a broadcast error when a mixed DM and gas snapshot became gas-only. Added disappearing-family and row-ownership tests and exercised masked host replacement.
+
+12. Migrated Snapshot, Basehalo and TNGtools to shared analysis code. Tests cover mass weighting, NumPy positions, default radii, analytical two-particle results, caching and mixed-width softening against double precision.

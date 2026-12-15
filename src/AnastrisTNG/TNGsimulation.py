@@ -17,6 +17,8 @@ from AnastrisTNG.illustris_python.snapshot import (
     loadOriginalZoom
 )
 from AnastrisTNG.TNGsnapshot import *
+from .TNGsnapshot import _center, _vel_center
+from ._gravity import cal_acceleration as _cal_acceleration, cal_potential as _cal_potential
 from AnastrisTNG.TNGunits import *
 from AnastrisTNG.TNGmergertree import *
 from .TNGmergertree import _GALAXY_FIELDS, _MERGER_FIELDS
@@ -656,44 +658,14 @@ class Snapshot(_TNGSimSnap):
         Calculate the acceleration of specific position.
         """
 
-        try:
-            eps = self.properties.get('eps', 0)
-        except:
-            eps = 0
-        if eps == 0:
-            print('Calculate the gravity without softening length')
-        accelr = AccelTarget(
-            targetpos,
-            self['pos'].view(np.ndarray),
-            self['mass'].view(np.ndarray),
-            np.repeat(eps, len(targetpos)).view(np.ndarray),
-        )
-        acc = SimArray(
-            accelr, units.G * self['mass'].units / self['pos'].units / self['pos'].units
-        )
-        acc.sim = self
-        return acc
+        return _cal_acceleration(self, targetpos)
 
     def target_potential(self, targetpos: np.ndarray) -> SimArray:
         """
-        Calculate the potential of specificc position.
+        Calculate the potential of a specific position.
         """
 
-        try:
-            eps = self.properties.get('eps', 0)
-        except:
-            eps = 0
-        if eps == 0:
-            print('Calculate the gravity without softening length')
-        pot = PotentialTarget(
-            targetpos,
-            self['pos'].view(np.ndarray),
-            self['mass'].view(np.ndarray),
-            np.repeat(eps, len(targetpos)).view(np.ndarray),
-        )
-        phi = SimArray(pot, units.G * self['mass'].units / self['pos'].units)
-        phi.sim = self
-        return phi
+        return _cal_potential(self, targetpos)
 
     def wrap(self, boxsize=None, convention='center'):
 
@@ -826,27 +798,9 @@ class Snapshot(_TNGSimSnap):
         ``r_cal`` The size of the sphere to use for the velocity calculate
 
         '''
-        if pos == None:
+        if pos is None:
             pos = self.center(mode)
-
-        cen = self.s[filt.Sphere(r_cal, pos)]
-        if len(cen) < 5:
-            # fall-back to DM
-            cen = self.dm[filt.Sphere(r_cal, pos)]
-        if len(cen) < 5:
-            # fall-back to gas
-            cen = self.g[filt.Sphere(r_cal, pos)]
-        if len(cen) < 5:
-            cen = self[filt.Sphere(r_cal, pos)]
-        if len(cen) < 5:
-            # very weird snapshot, or mis-centering!
-            print('May mis-centering! Try using other mode to get the center pos')
-            raise ValueError("Insufficient particles around center to get velocity")
-
-        vcen = (cen['vel'].transpose() * cen['mass']).sum(axis=1) / cen['mass'].sum()
-        vcen.units = cen['vel'].units
-
-        return vcen
+        return _vel_center(self, pos, r_cal, warn=True)
 
     def center(self, mode: str = 'ssc'):
         '''
@@ -869,26 +823,7 @@ class Snapshot(_TNGSimSnap):
         halo is already near the origin. The box is then wrapped so that halos on the edge
         of the box are handled correctly.
         '''
-        if mode == 'pot':
-            #   if 'phi' not in self.keys():
-            #      phi=self['phi']
-            i = self["phi"].argmin()
-            return self["pos"][i].copy()
-        if mode == 'com':
-            return self.mean_by_mass('pos')
-        if mode == 'ssc':
-            from pynbody.analysis.halo import shrink_sphere_center
-
-            return shrink_sphere_center(self)
-        if mode == 'hyb':
-            #    if 'phi' not in self.keys():
-            #       phi=self['phi']
-            from pynbody.analysis.halo import hybrid_center
-
-            return hybrid_center(self)
-        print('No such mode')
-
-        return
+        return _center(self, mode)
 
     def ang_mom_vec(self, alignwith: str = 'all', rmax=None):
         alignwith = alignwith.lower()

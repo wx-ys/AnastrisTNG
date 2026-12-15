@@ -47,3 +47,7 @@ Both sequential and process workers restrict sorted integer queries before compa
 ## 012 — Replace family layout together with arrays
 
 A cover replaces all rows. Clear the old global and family-only keys while their slices are still valid. Copy the complete incoming slice map, invalidate the cached family index and own independent row indices. Checking only nonempty incoming families left stale slices when one disappeared.
+
+## 013 — Separate particle self-gravity from target queries
+
+Use common kernel inputs and native unit construction. Target queries use only their selection. Derived arrays compute and cache the whole ancestor in physical units. For the Numba direct acceleration kernel, use a common temporary dtype for mixed widths. Do not cast stored arrays. Share center calculations while retaining the different apertures, empty-halo behavior and Snapshot diagnostics.

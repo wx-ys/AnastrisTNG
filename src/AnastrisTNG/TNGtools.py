@@ -23,75 +23,8 @@ from AnastrisTNG.illustris_python.snapshot import *
 from AnastrisTNG.Anatools import Orbit
 from AnastrisTNG.pytreegrav import PotentialTarget, AccelTarget
 from AnastrisTNG.TNGsnapshot import Basehalo
+from ._gravity import cal_acceleration, cal_potential
 
-
-def cal_potential(sim, targetpos):
-    """
-    Calculates the gravitational potential at target positions.
-
-    Parameters:
-    -----------
-    sim : object
-        The simulation data object containing particle positions and masses.
-    targetpos : array-like
-        The positions where the gravitational potential needs to be calculated.
-
-    Returns:
-    --------
-    phi : SimArray
-        The gravitational potential at the target positions.
-    """
-
-    try:
-        eps = sim.properties.get('eps', 0)
-    except:
-        eps = 0
-    if eps == 0:
-        print('Calculate the gravity without softening length')
-    pot = PotentialTarget(
-        targetpos,
-        sim['pos'].view(np.ndarray),
-        sim['mass'].view(np.ndarray),
-        np.repeat(eps, len(targetpos)).view(np.ndarray),
-    )
-    phi = SimArray(pot, units.G * sim['mass'].units / sim['pos'].units)
-    phi.sim = sim
-    return phi
-
-
-def cal_acceleration(sim, targetpos):
-    """
-    Calculates the gravitational acceleration at specified target positions.
-
-    Parameters:
-    -----------
-    sim : object
-        The simulation data object containing particle positions and masses.
-    targetpos : array-like
-        The positions where the gravitational acceleration needs to be calculated.
-
-    Returns:
-    --------
-    acc : SimArray
-        The gravitational acceleration at the target positions.
-    """
-    try:
-        eps = sim.properties.get('eps', 0)
-    except:
-        eps = 0
-    if eps == 0:
-        print('Calculate the gravity without softening length')
-    accelr = AccelTarget(
-        targetpos,
-        sim['pos'].view(np.ndarray),
-        sim['mass'].view(np.ndarray),
-        np.repeat(eps, len(targetpos)).view(np.ndarray),
-    )
-    acc = SimArray(
-        accelr, units.G * sim['mass'].units / sim['pos'].units / sim['pos'].units
-    )
-    acc.sim = sim
-    return acc
 
 class profile(Profile):
     

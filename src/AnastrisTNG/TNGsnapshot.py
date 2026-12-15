@@ -16,12 +16,44 @@ from pynbody.analysis.angmom import calc_faceon_matrix
         
 from AnastrisTNG.TNGunits import RUN_DEFAULTS, illustrisTNGruns, NotneedtransGCPa
 from AnastrisTNG.pytreegrav import Potential, Accel
+from ._gravity import gravity_parallel, particle_gravity as _particle_gravity
 from AnastrisTNG.Anatools import ang_mom, fit_krotmax, MoI_shape
 
 
-def gravity_parallel() -> bool:
-    """ Check if gravity calculations should be run in parallel based on the pynbody configuration."""
-    return config["threading"] in ['True', True, 'true', '1', 1]
+def _center(sim, mode):
+    """Resolve a position on the supplied snapshot or particle view."""
+    if mode == "pot":
+        minimum = sim["phi"].argmin()
+        return sim["pos"][minimum].copy()
+    if mode == "com":
+        return sim.mean_by_mass("pos")
+    if mode == "ssc":
+        from pynbody.analysis.halo import shrink_sphere_center
+
+        return shrink_sphere_center(sim)
+    if mode == "hyb":
+        from pynbody.analysis.halo import hybrid_center
+
+        return hybrid_center(sim)
+    print("No such mode")
+
+
+def _vel_center(sim, pos, r_cal, *, warn=False):
+    """Use stars, then dark matter, gas or all particles inside the aperture."""
+    for family in ("s", "dm", "g", None):
+        source = getattr(sim, family) if family else sim
+        selection = source[filt.Sphere(r_cal, pos)]
+        if len(selection) >= 5:
+            velocity = selection["vel"]
+            mass = selection["mass"]
+            result = (velocity.transpose() * mass).sum(axis=1) / mass.sum()
+            result.units = velocity.units
+            return result
+
+    if warn:
+        print("May mis-centering! Try using other mode to get the center pos")
+    raise ValueError("Insufficient particles around center to get velocity")
+
 
 class _CatalogueViews:
     """Cache object views until a particle merge changes their row selections."""
@@ -262,29 +294,11 @@ class Basehalo(SubSnap):
 
         '''
         if self.__check_paticles():
-            print('No particles loaded in this Halo')
+            print("No particles loaded in this Halo")
             return
-
         if pos is None:
             pos = self.center(mode)
-
-        cen = self.s[filt.Sphere(r_cal, pos)]
-        if len(cen) < 5:
-            # fall-back to DM
-            cen = self.dm[filt.Sphere(r_cal, pos)]
-        if len(cen) < 5:
-            # fall-back to gas
-            cen = self.g[filt.Sphere(r_cal, pos)]
-        if len(cen) < 5:
-            cen = self[filt.Sphere(r_cal, pos)]
-        if len(cen) < 5:
-            # very weird snapshot, or mis-centering!
-            raise ValueError("Insufficient particles around center to get velocity")
-
-        vcen = (cen['vel'].transpose() * cen['mass']).sum(axis=1) / cen['mass'].sum()
-        vcen.units = cen['vel'].units
-
-        return vcen
+        return _vel_center(self, pos, r_cal)
 
     def center(self, mode='ssc'):
         '''
@@ -308,28 +322,9 @@ class Basehalo(SubSnap):
         of the box are handled correctly.
         '''
         if self.__check_paticles():
-            print('No particles loaded in this Halo')
+            print("No particles loaded in this Halo")
             return
-        if mode == 'pot':
-            #   if 'phi' not in self.keys():
-            #      phi=self['phi']
-            i = self["phi"].argmin()
-            return self["pos"][i].copy()
-        if mode == 'com':
-            return self.mean_by_mass('pos')
-        if mode == 'ssc':
-            from pynbody.analysis.halo import shrink_sphere_center
-
-            return shrink_sphere_center(self)
-        if mode == 'hyb':
-            #    if 'phi' not in self.keys():
-            #       phi=self['phi']
-            from pynbody.analysis.halo import hybrid_center
-
-            return hybrid_center(self)
-        print('No such mode')
-
-        return
+        return _center(self, mode)
 
     def ang_mom_vec(self, alignwith: str = 'all', rmax=None, **kwargs):
 
@@ -890,38 +885,7 @@ def phi(sim):
     Calculate the gravitational potential for all particles
         https://github.com/mikegrudic/pytreegrav
     """
-    if 'phi' not in sim:
-        print('There is no phi in the keyword')
-        if ('mass' in sim) and ('pos' in sim):
-            print('Calculating gravity and it will take tens of seconds')
-            if len(sim.ancestor['mass']) > 1000:
-                print('Calculate by using Octree')
-            else:
-                print('Calculate by using brute force')
-            try:
-                eps = sim.ancestor.properties.get('eps', 0)
-            except:
-                eps = 0
-            if eps == 0:
-                print('Calculate the gravity without softening length')
-            pot = Potential(
-                sim.ancestor['pos'].view(np.ndarray),
-                sim.ancestor['mass'].view(np.ndarray),
-                np.repeat(eps, len(sim.ancestor['mass'])).view(np.ndarray),
-                parallel = gravity_parallel(),
-            )
-            phi = SimArray(
-                pot, units.G * sim.ancestor['mass'].units / sim.ancestor['pos'].units
-            )
-            sim.ancestor['phi'] = phi
-            sim.ancestor['phi'].convert_units('km**2 s**-2')
-            return sim['phi']
-        else:
-            print(
-                '\'phi\' fails to be calculated. The keys \'mass\' and \'pos\' are required '
-            )
-            return
-    return sim['phi']
+    return _particle_gravity(sim, "phi")
 
 
 # all
@@ -931,40 +895,7 @@ def acc(sim):
     Calculate the acceleration for all particles.
         https://github.com/mikegrudic/pytreegrav
     """
-    if 'acc' not in sim:
-        print('There is no acc in the keyword')
-        if ('mass' in sim) and ('pos' in sim):
-            if len(sim.ancestor['mass']) > 1000:
-                print('Calculate by using Octree')
-            else:
-                print('Calculate by using brute force')
-            try:
-                eps = sim.ancestor.properties.get('eps', 0)
-            except:
-                eps = 0
-            if eps == 0:
-                print('Calculate the gravity without softening length')
-            accelr = Accel(
-                sim.ancestor['pos'].view(np.ndarray),
-                sim.ancestor['mass'].view(np.ndarray),
-                np.repeat(eps, len(sim.ancestor['mass'])).view(np.ndarray),
-                parallel = gravity_parallel(),
-            )
-            acc = SimArray(
-                accelr,
-                units.G
-                * sim.ancestor['mass'].units
-                / sim.ancestor['pos'].units
-                / sim.ancestor['pos'].units,
-            )
-            sim.ancestor['acc'] = acc
-            sim.ancestor['acc'].convert_units('km s^-1 Gyr^-1')
-        else:
-            print(
-                '\'acc\' fails to be calculated. The keys \'mass\' and \'pos\' are required '
-            )
-            return
-    return sim['acc']
+    return _particle_gravity(sim, "acc")
 
 
 acc.__stable__ = True
