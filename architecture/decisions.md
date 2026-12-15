@@ -83,3 +83,7 @@ For a single family gather before allocating, because pynbody may promote siblin
 ## 021 — Select the coordinate owner before applying a transformation
 
 Resolve the available pynbody rotation method before invoking it. Never repeat a partially applied transformation on error. Selections of a managed Snapshot delegate to the ancestor, while full standalone views retain their own conversion context and public return values. Snapshot.face_on uses the same rotation selector.
+
+## 022 — Acquire the particle writer lock in the intended transaction
+
+The row cache uses BEGIN IMMEDIATE to recheck coverage under a write lock. On interpreters with a configurable SQLite transaction mode, explicitly retain the previous connection behavior. Older versions continue using the original connect signature.

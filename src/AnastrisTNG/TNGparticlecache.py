@@ -153,7 +153,11 @@ class ParticleRowCache:
 
     def store(self, blocks, *, damaged=()):
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with closing(sqlite3.connect(self.path, timeout=30)) as db, db:
+        # BEGIN IMMEDIATE below must be the first transaction on this connection.
+        options = {}
+        if hasattr(sqlite3, "LEGACY_TRANSACTION_CONTROL"):
+            options["autocommit"] = sqlite3.LEGACY_TRANSACTION_CONTROL
+        with closing(sqlite3.connect(self.path, timeout=30, **options)) as db, db:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS particle_rows (
                     family TEXT NOT NULL,
