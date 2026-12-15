@@ -107,3 +107,7 @@ The historical public selector accepts strings with substring matches and sequen
 ## 027 — Validate requests at the API boundary
 
 Catalogue and particle requests share object checks. Field readers share the HDF5 name predicate but retain KeyError for a cell and ValueError for a list. Remote object and merged lazy contexts now share family resolution and use the local adapter's canonical HDF5 alias mapping. Their read strategies remain distinct.
+
+## 028 — Bind local lazy metadata in a single operation
+
+A local reader now receives an ordered HDF5 key sequence at construction. It derives names from this single input for both the initial owner and later views. Remove the separate configuration setter and the second stored per-family list. Preserve row gathering, retry logic and API contexts.

@@ -184,17 +184,12 @@ class Snapshot(_TNGSimSnap):
         }
         try:
             # Offsets are common to the snapshot. A one-group catalogue has only row 0.
-            self._snap_offsets = getSnapOffsets(base, snap, 0, "Group")["snapOffsets"]
+            offsets = getSnapOffsets(base, snap, 0, "Group")["snapOffsets"]
         except (OSError, KeyError, IndexError, ValueError):
             # Allow partial local outputs without usable group offsets.
-            self._snap_offsets = None
+            offsets = None
         self._loaded_index = {f: np.empty(0, dtype=np.int64) for f in ("dm", "gas", "star", "bh")}
-        self._lazy_ctx = _LazyCtx(self)
-        self._lazy_ctx.set_snapshot_meta(
-            base, snap, self._snap_offsets,
-            {family: [snapshot_pa_name(key) for key in keys] for family, keys in fields.items()},
-            {family: set(keys) for family, keys in fields.items()},
-        )
+        self._lazy_ctx = _LazyCtx(self, base, snap, offsets, fields)
 
     @staticmethod
     def parameter_describe(table: str, contents: str, parameters: str) -> str:

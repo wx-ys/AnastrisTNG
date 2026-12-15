@@ -116,32 +116,17 @@ def _first_field_spec(basepath, snap, parttype, field):
 class _LazyCtx:
     """Read logic for a lazily-loaded snapshot. `owner` is the SimSnap being read."""
 
-    def __init__(self, owner):
+    def __init__(self, owner, basepath, snap, snap_offsets, fields):
         self._owner = owner
-        self._basepath = None
-        self._snap = None
-        self._snap_offsets = None          # shape (6, nfiles)
-        self._loadable_family_keys = {}    # Family -> [pynbody names]
-        self._family_hdf_keys = {}         # Family -> set(HDF names)
-        self._pynbody_to_hdf = {}
-
-    def set_snapshot_meta(self, basepath, snap, snap_offsets,
-                          loadable_family_keys, family_hdf_keys):
         self._basepath = basepath
         self._snap = snap
         self._snap_offsets = snap_offsets
-        self._loadable_family_keys = loadable_family_keys
-        self._family_hdf_keys = family_hdf_keys
-        all_hdf = set()
-        for keys in family_hdf_keys.values():
-            all_hdf |= keys
-        self._pynbody_to_hdf = pynbody_to_hdf(all_hdf)
+        self._family_hdf_keys = {family: tuple(keys) for family, keys in fields.items()}
+        names = (key for keys in self._family_hdf_keys.values() for key in keys)
+        self._pynbody_to_hdf = pynbody_to_hdf(names)
 
     def bind_to(self, new_owner):
-        c = _LazyCtx(new_owner)
-        c.set_snapshot_meta(self._basepath, self._snap, self._snap_offsets,
-                            self._loadable_family_keys, self._family_hdf_keys)
-        return c
+        return _LazyCtx(new_owner, self._basepath, self._snap, self._snap_offsets, self._family_hdf_keys)
 
     @staticmethod
     def _families():
@@ -151,7 +136,7 @@ class _LazyCtx:
         return self._pynbody_to_hdf.get(name, name)
 
     def _field_exists_for_family(self, fam, hdf_name):
-        keys = self._family_hdf_keys.get(fam, set())
+        keys = self._family_hdf_keys.get(fam, ())
         return hdf_name in keys
 
     def _field_units(self, hdf_name):
@@ -184,12 +169,9 @@ class _LazyCtx:
 
     def loadable_keys(self, fam=None):
         if fam is None:
-            res = []
-            for _, v in self._loadable_family_keys.items():
-                res += v
-            return sorted(set(res))
-        # Bound views share discovery metadata. Callers own their returned list.
-        return list(self._loadable_family_keys.get(parttype_for_family(fam), ()))
+            return sorted(self._pynbody_to_hdf)
+        keys = self._family_hdf_keys.get(parttype_for_family(fam), ())
+        return [snapshot_pa_name(key) for key in keys]
 
     def load_array(self, name, fam=None):
         hdf_name = self._hdf_name(name)
