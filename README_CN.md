@@ -1,6 +1,6 @@
 # AnastrisTNG
 
-[English](README.md) · 简体中文
+[English](README.md) · 简体中文 · [架构与开发指南](architecture/README.md)
 
 用 **[pynbody](https://github.com/pynbody/pynbody)** 分析 **Illustris**、**IllustrisTNG** 和 **TNG-Cluster** 的粒子、星表和 SubLink 并合树。
 

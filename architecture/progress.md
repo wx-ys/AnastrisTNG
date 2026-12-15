@@ -6,21 +6,26 @@ The 14 first-party Python files form an acyclic graph. The other two package tre
 
 ## Work pool
 
+The first-party package now has 15 modules with 36 internal import edges and 10 edges to the two bundled libraries. There are no first-party cycles. First-party Python source went from 9,187 to 8,545 lines. Baseline counts for wildcard imports, bare exception handlers, mutable literal defaults and duplicate literal keys were 7, 21, 3 and 3 respectively. All four are now zero and checked on pull requests. See the [change guide](README.md) for owners and tests.
+
 | Area | Baseline finding and acceptance check | Status |
 | --- | --- | --- |
-| Imports and developer workflow | Seven wildcard imports in first-party code. Manual CI checked installation only. Preserve named exports, check boundaries and run offline tests | In progress |
-| Catalogue and snapshot state | Duplicated Halo/Subhalo views, column conversion and local field discovery. Check deferred cells, view invalidation and unknown columns | Open |
-| Particle loading | Repeated family IDs, four zoom branches, two lazy forwarding paths and repeated set-up. Preserve family order, units, masks and membership | Open |
-| Storage and configuration | Repeated cache path defaults, run selection and resource locking. Verify failures, contention and offline replay | Open |
-| Scientific schema | Rebuilt dictionaries, duplicate keys and separate scalar/vector conversions. Compare units, dtype and values across supported fields | Open |
-| Analysis | Repeated gravity, centering and photometry. Preserve public functions, view-specific defaults and derived-array registration | Open |
-| Packaging | requirements and pyproject duplicate runtime dependencies. Verify wheel metadata and source archive contents | Open |
-| Progress, errors and credentials | Shared display and HTTP policy already in place. Preserve retry limits, offline errors and unredirected key. Review broad exception handlers at touched boundaries | Open |
+| Imports and developer workflow | Seven wildcard imports in first-party code. Manual CI checked installation only. Preserve named exports, check boundaries and run offline tests | Closed in 1, 15, 22, 30 |
+| Catalogue and snapshot state | Duplicated Halo/Subhalo views, column conversion and local field discovery. Check deferred cells, view invalidation and unknown columns | Closed in 4, 7, 11, 13, 23 |
+| Particle loading | Repeated family IDs, four zoom branches, two lazy forwarding paths and repeated set-up. Preserve family order, units, masks and membership | Closed in 8, 19, 24–29, 31–32 |
+| Storage and configuration | Repeated cache path defaults, run selection and resource locking. Verify failures, contention and offline replay | Closed in 3, 16, 18, 21 |
+| Scientific schema | Rebuilt dictionaries, duplicate keys and separate scalar/vector conversions. Compare units, dtype and values across supported fields | Closed in 2, 5, 30 |
+| Analysis | Repeated gravity, centering and photometry. Preserve public functions, view-specific defaults and derived-array registration | Closed in 6, 10, 12, 14, 17, 20 |
+| Packaging | requirements and pyproject duplicate runtime dependencies. Verify wheel metadata and source archive contents | Closed in 9, 30 |
+| Progress, errors and credentials | Shared display and HTTP policy already in place. Preserve retry limits, offline errors and unredirected key. Review broad exception handlers at touched boundaries | Closed in 3, 17, 20, 22, 26 |
 
 ## Decisions requiring a maintainer
 
+* If selected families have different columns for the same alias, read family columns first. Global access warns and retains the previous last-column precedence, which can leave other families zero-filled. Decide whether to reject such a global request. No physical equivalence between a custom rho and the gas Density field is assumed.
+* Decide whether star-z in Profile_1D should use only stars. The existing projection uses the full sample. Changing that choice needs a scientific reference and an explicit migration note.
+* Decide whether the documented pynbody floor should require support for the `new(class_=...)` snapshot factory. The current lazy paths rely on it. No change to the advertised minimum or the legacy license metadata was made. New setuptools versions warn about the license table and classifier. Review the Python 3.8 build constraint before adopting a newer metadata format.
 * Changing the persistent cache format or invalidating existing caches requires an explicit compatibility and migration policy.
-* Removing legacy public imports, changing printed diagnostics to raised errors, altering scientific prescriptions or tuning model parameters requires a user-facing decision and reference results. Keep distinct HI/H2 models, local and remote ID scan order and optional real-data checks.
+* Removing legacy public imports, freezing publicly exposed configuration dictionaries, changing printed diagnostics to raised errors, altering scientific prescriptions or tuning model parameters requires a user-facing decision and reference results. Keep distinct HI/H2 models, local and remote ID scan order and optional real-data checks.
 * Changes to bundled library algorithms or the supported Python and pynbody floors require separate compatibility review.
 
 ## Completed batches
@@ -88,3 +93,5 @@ The 14 first-party Python files form an acyclic graph. The other two package tre
 31. Independent review identified a collision between a custom black hole rho and gas Density. Reproduced the unintended smoothing calculation in a real HDF5 fixture. Verified the two original columns independently and checked gas units.
 
 32. Reproduced unit loss in gas and mixed DM/gas selections when an unselected black hole family defined rho. Verified column values and units and checked that treating ambiguity warnings as errors leaves no partial array.
+
+33. Checked the ownership table against the AST graph for all 15 modules and 46 dependencies, matched all maintained test files to their responsibilities, and verified the contributor links in both languages.

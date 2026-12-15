@@ -1,6 +1,6 @@
 # AnastrisTNG
 
-English · [简体中文](README_CN.md)
+English · [简体中文](README_CN.md) · [Architecture and contributor guide](architecture/README.md)
 
 Analyze particles, group catalogs and SubLink merger trees from **Illustris**, **IllustrisTNG** and **TNG-Cluster** with **[pynbody](https://github.com/pynbody/pynbody)**.
 
