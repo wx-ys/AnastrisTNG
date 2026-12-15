@@ -99,3 +99,7 @@ TNGload owns local particle schema discovery. Trust global particle totals to av
 ## 025 — Share the particle type numbers without conflating order
 
 TNGload derives the public name-to-number maps from illustris_python.util.partTypeNum. TNGapi re-exports its established names. The independent local column reader no longer imports the HTTP implementation for constants. The API, field display, lazy dtype precedence and particle selection intentionally use four different orders.
+
+## 026 — Keep family selection and family indexing in one place each
+
+The historical public selector accepts strings with substring matches and sequences with exact membership. Preserve both. The two merge entry points normalize their selections in the same place. Rely on pynbody's family index implementation after simsnap_cover invalidates the old cache. Keep the different membership rules explicit in the two callers.

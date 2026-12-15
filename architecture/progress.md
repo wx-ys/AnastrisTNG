@@ -72,3 +72,5 @@ The 14 first-party Python files form an acyclic graph. The other two package tre
 23. Reproduced a missing stellar family when the first shard held no stars. Verified subsequent field access, bounded shard opening and the partial-mirror fallback.
 
 24. Migrated numeric family and group mappings to one definition. Verified exact aliases, discovery order, late reads, local and remote cluster zooms and subhalo selection.
+
+25. Removed duplicate selection preparation and manual index reconstruction. Verified alias handling, empty-family replacement, masked rows, signed and unsigned IDs, membership read failures and retry.

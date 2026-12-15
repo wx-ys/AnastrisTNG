@@ -327,12 +327,13 @@ class Snapshot(_TNGSimSnap):
         read = haloproperties if kind == "Halo" else subhaloproperties
         return read(self.properties["filedir"], self.snapshot, number)
 
+    def _particles_for_merge(self, kind, number):
+        params = self.load_particle_para
+        params["particle_field"] = get_parttype(params["particle_field"].lower())
+        return self.load_particle(ID=number, groupType=kind, decorate=False, lazy=False)
+
     def _commit_particle_merge(self, merged):
         simsnap_cover(self, merged)
-        ind = np.empty(len(self), dtype='int8')
-        for index, family in enumerate(self.families()):
-            ind[self._get_family_slice(family)] = index
-        self._family_index_cached = ind
         self.subhalos.update()
         self.halos.update()
 
@@ -351,22 +352,14 @@ class Snapshot(_TNGSimSnap):
             first_sub, n_sub = int(catalog["GroupFirstSub"]), int(catalog["GroupNsubs"])
             if n_sub < 0 or (n_sub and not 0 <= first_sub < first_sub + n_sub <= self.properties["Subhalos_total"]):
                 raise ValueError(f"Invalid subhalo membership for Halo {haloID}")
-            self.load_particle_para['particle_field'] = self.load_particle_para[
-                'particle_field'
-            ].lower()
-            self.load_particle_para['particle_field'] = get_parttype(
-                self.load_particle_para['particle_field']
-            )
-            f = self.load_particle(ID=haloID, groupType='Halo', decorate=False, lazy=False)
-            # del self[self['HaloID']==haloID] del the loaded subhalo in this halo or overwrite it ?
+            f = self._particles_for_merge("Halo", haloID)
             if 'HaloID' in self:
-                subhaloIDover = set(self[self['HaloID'] == haloID]['SubhaloID'])
+                existing_subhalos = set(self[self['HaloID'] == haloID]['SubhaloID'])
             else:
-                subhaloIDover = set([])
-            if -1 in subhaloIDover:
-                subhaloIDover.remove(-1)
-            if len(subhaloIDover) > 0:
-                for sub_id in subhaloIDover:
+                existing_subhalos = set()
+            existing_subhalos.discard(-1)
+            if existing_subhalos:
+                for sub_id in existing_subhalos:
                     self._match_subhalo(f, sub_id)
                 keep_mask = self['HaloID'] != haloID
                 f1 = self[keep_mask]
@@ -438,13 +431,7 @@ class Snapshot(_TNGSimSnap):
             host_id = int(catalog["SubhaloGrNr"])
             if not 0 <= host_id < self.properties["Halos_total"]:
                 raise ValueError(f"Invalid FoF host {host_id} for Subhalo {subhaloID}")
-            self.load_particle_para['particle_field'] = self.load_particle_para[
-                'particle_field'
-            ].lower()
-            self.load_particle_para['particle_field'] = get_parttype(
-                self.load_particle_para['particle_field']
-            )
-            f = self.load_particle(ID=subhaloID, groupType='Subhalo', decorate=False, lazy=False)
+            f = self._particles_for_merge("Subhalo", subhaloID)
             if len(f):
                 f["HaloID"][:] = host_id
             fmerge = simsnap_merge(self, f)

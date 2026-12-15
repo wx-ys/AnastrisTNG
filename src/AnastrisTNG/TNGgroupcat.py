@@ -13,7 +13,7 @@ from pynbody.snapshot import new
 
 from AnastrisTNG.illustris_python.groupcat import gcPath, loadSingle, loadHalos, loadSubhalos, loadHeader
 from AnastrisTNG.illustris_python.snapshot import snapPath
-from AnastrisTNG.TNGload import concatenate_particle_arrays
+from .TNGload import _PARTICLE_ORDER, concatenate_particle_arrays
 from AnastrisTNG.TNGunits import RUN_DEFAULTS, groupcat_units, halo_pa_name, subhalo_pa_name
 
 
@@ -73,7 +73,7 @@ def simsnap_merge(f1, f2):
         gas=len(f1.g) + len(f2.g),
         dm=len(f1.dm) + len(f2.dm),
         bh=len(f1.bh) + len(f2.bh),
-        order='dm,star,gas,bh',
+        order=",".join(_PARTICLE_ORDER),
     )
     for fam in (family.star, family.dm, family.gas, family.bh):
         first, second, target = f1[fam], f2[fam], f3[fam]
@@ -99,45 +99,15 @@ def simsnap_merge(f1, f2):
 
 
 def get_parttype(particle_field):
-    particle_typeload = ''
-
-    if ('dm' in particle_field) or ('darkmatter' in particle_field):
-        if len(particle_typeload) > 0:
-            particle_typeload += ',dm'
-        else:
-            particle_typeload += 'dm'
-
-    if (
-        ('star' in particle_field)
-        or ('stars' in particle_field)
-        or ('stellar' in particle_field)
-    ):
-        if len(particle_typeload) > 0:
-            particle_typeload += ',star'
-        else:
-            particle_typeload += 'star'
-
-    if (
-        ('gas' in particle_field)
-        or ('g' in particle_field)
-        or ('cells' in particle_field)
-    ):
-        if len(particle_typeload) > 0:
-            particle_typeload += ',gas'
-        else:
-            particle_typeload += 'gas'
-
-    if (
-        ('bh' in particle_field)
-        or ('bhs' in particle_field)
-        or ('blackhole' in particle_field)
-        or ('blackholes' in particle_field)
-    ):
-        if len(particle_typeload) > 0:
-            particle_typeload += ',bh'
-        else:
-            particle_typeload += 'bh'
-    return particle_typeload
+    """Preserve substring matching for strings and exact matching for lists."""
+    aliases = {
+        "dm": ("dm", "darkmatter"),
+        "star": ("star", "stars", "stellar"),
+        "gas": ("gas", "g", "cells"),
+        "bh": ("bh", "bhs", "blackhole", "blackholes"),
+    }
+    return ",".join(name for name in _PARTICLE_ORDER
+                    if any(alias in particle_field for alias in aliases[name]))
 
 
 _MIRROR_RUN_NAMES = {label.casefold(): label for run in RUN_DEFAULTS for label in (run, run + "-Dark")}
