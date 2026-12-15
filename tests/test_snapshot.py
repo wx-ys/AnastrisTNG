@@ -78,3 +78,29 @@ class SnapshotTest(SnapshotFixture):
         self.assertEqual(set(self.snap.load_particle_para["dm_fields"]),
                          set(self.snap.load_particle_para["Basefields"]))
         self.assertIs(obj.properties["Mdm"].sim, obj)
+
+    def test_local_field_list_cannot_mutate_the_snapshot_or_its_siblings(self):
+        obj = self.snap.load_particle(0, decorate=False)
+        obj.loadable_keys("gas").clear()
+        self.assertIn("rho", self.snap.loadable_keys("gas"))
+        self.assertIn("rho", obj.loadable_keys("gas"))
+
+    def test_family_numbers_selectors_and_public_aliases(self):
+        from AnastrisTNG import TNGapi, get_parttype
+        from AnastrisTNG.illustris_python.util import partTypeNum
+
+        self.assertEqual(list(TNGapi.PART_TYPE), ["gas", "dm", "star", "bh"])
+        self.assertEqual(set(TNGapi.ZOOM_PART_TYPE.values()), set(range(6)))
+        for family, number in TNGapi.ZOOM_PART_TYPE.items():
+            self.assertEqual(partTypeNum(family), number)
+        self.assertEqual(get_parttype("bhs,cells,stellar,darkmatter"), "dm,star,gas,bh")
+        self.assertEqual(get_parttype(["stars", "g", "blackholes"]), "star,gas,bh")
+        self.assertEqual(get_parttype("tracer"), "")
+
+    def test_local_masked_merge_retains_unrelated_lazy_rows(self):
+        self.snap.load_subhalo(1)
+        self.snap.load_subhalo(0)
+        self.snap.load_halo(0)
+        gas = self.snap.gas
+        np.testing.assert_array_equal(gas["rho"], self.samples[0]["Density"][[3, 0, 1, 2]])
+        np.testing.assert_array_equal(gas["iord"], self.samples[0]["ParticleIDs"][[3, 0, 1, 2]])

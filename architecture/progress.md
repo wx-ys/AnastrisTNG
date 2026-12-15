@@ -36,3 +36,5 @@ The 14 first-party Python files form an acyclic graph. The other two package tre
 5. Replaced the second merger-unit parser. Compared 4,128 baseline cases across fields, shapes, dtypes, unit modes and query types. Added five tests including shared defaults and no-header behavior.
 
 6. Consolidated photometry. Three tests cover all eight filters through direct calls and pynbody, supplied magnitudes, the retry and diagnostics.
+
+7. Reproduced a clear() on a child view removing the parent's loadable keys. The regression now passes, alongside alias and local masked-merge checks.

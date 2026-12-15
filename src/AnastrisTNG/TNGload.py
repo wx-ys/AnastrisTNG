@@ -105,10 +105,6 @@ class _LazyCtx:
     def _families():
         return _FAMILY_ORDER
 
-    def _fam_name(self, fam):
-        """Normalize a Family object (from the framework) or a parttype string to a string."""
-        return getattr(fam, 'name', fam)
-
     def _hdf_name(self, name):
         return self._pynbody_to_hdf.get(name, name)
 
@@ -150,11 +146,12 @@ class _LazyCtx:
             for _, v in self._loadable_family_keys.items():
                 res += v
             return sorted(set(res))
-        return self._loadable_family_keys.get(self._fam_name(fam), [])
+        # Bound views share discovery metadata. Callers own their returned list.
+        return list(self._loadable_family_keys.get(parttype_for_family(fam), ()))
 
     def load_array(self, name, fam=None):
         hdf_name = self._hdf_name(name)
-        fam_str = self._fam_name(fam)          # None, or 'dm'/'gas'/'star'/'bh' (string key)
+        fam_str = parttype_for_family(fam)          # None, or 'dm'/'gas'/'star'/'bh' (string key)
         if fam_str is None:
             target = self._owner
             fams = self._families()            # ['dm','gas','star','bh']

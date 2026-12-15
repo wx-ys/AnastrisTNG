@@ -27,3 +27,7 @@ Parse a and h as unit tokens and apply one scalar or a scale per branch row. Pre
 ## 007 — Keep named derived arrays
 
 Keep public functions and pynbody decorators visible to introspection. Use a single magnitude lookup with the historical retry, and a single luminosity formula with per-band solar magnitudes. Dynamic generation would hide the names and docstrings.
+
+## 008 — Isolate public lists from shared lazy metadata
+
+Bound contexts intentionally reuse the same discovered field metadata. Return a fresh list to each caller of loadable_keys. Reuse parttype_for_family for Family and string inputs. Leave the binding and row selection protocols in place.
