@@ -26,3 +26,5 @@ The 14 first-party Python files form an acyclic graph. The other two package tre
 ## Completed batches
 
 1. Recorded the ownership map, dependency checks and baseline. Enabled pull-request tests without credentials.
+
+2. Consolidated field metadata. Compared 10 aliases, 59 snapshot units, 86 catalogue units and 166 descriptions with the baseline. Five focused tests and the 96 offline integration cases passed.

@@ -7,3 +7,7 @@ Repeated merges, lazy fields and notebook presentation are product behavior. Cha
 ## 002 — Check boundaries in the existing unittest suite
 
 Run offline tests on pull requests. Keep the manual installation matrix, authenticated comparisons and isolated pynbody installation diagnostic. Resolve imports with the standard library AST including function-local imports. Reject cycles and back edges from foundation modules. This gives new modules a check without a second build system, service credentials or a hand-maintained per-edge allowlist. Include test source and these records in Git while keeping unrelated local notes ignored.
+
+## 003 — Keep field schema lookups stateless
+
+Build read-only tables once in TNGunits. Copy compound units on lookup and retain the unitless singleton. Avoid caching returned mutable values. Keep different velocity conventions for particle, halo and subhalo fields.
