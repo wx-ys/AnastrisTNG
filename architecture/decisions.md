@@ -119,3 +119,7 @@ Validate each name before adding it to an ordered set of keys. A separate valida
 ## 030 — Reuse the pynbody hooks for every lazy snapshot
 
 Snapshot and standalone selections both delegate to an owned lazy context. Inherit the two identical pynbody hooks from _LazySnap, keeping _TNGSimSnap for eager zooms. Per-source contexts decide how to read actual rows.
+
+## 031 — Check schema keys and installed contracts in CI
+
+Reject shadowed literal dictionary keys and application imports from the gravity adapter. Install the PEP 508 parser for the contract job only. Keep the Python 3.8 pynbody preparation step separate and use one common installation check across the manual matrix.

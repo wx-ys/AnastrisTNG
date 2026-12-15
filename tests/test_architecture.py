@@ -54,6 +54,7 @@ class ArchitectureTest(unittest.TestCase):
         for module in ("_progress", "TNGparticlecache", "TNGunits", "Anatools"):
             with self.subTest(module=module):
                 self.assertEqual(self.graph[module], set())
+        self.assertEqual(self.graph["_gravity"], {"pytreegrav"})
 
     def test_local_readers_are_independent_of_remote_io(self):
         for module in ("TNGload", "TNGgroupcat", "TNGsnapshot", "TNGmergertree"):
@@ -70,6 +71,14 @@ class ArchitectureTest(unittest.TestCase):
                     for arg in node.args.defaults + node.args.kw_defaults:
                         self.assertNotIsInstance(arg, (ast.Dict, ast.List, ast.Set),
                                                  f"{module}:{node.lineno} has a mutable default")
+
+    def test_unique_literal_mapping_keys(self):
+        for module, tree in self.trees.items():
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Dict):
+                    keys = [k.value for k in node.keys if isinstance(k, ast.Constant)]
+                    self.assertEqual(len(keys), len(set(keys)),
+                                     f"{module}:{node.lineno} shadows a literal dictionary key")
 
     def test_public_entry_points_have_one_owner(self):
         import AnastrisTNG as package

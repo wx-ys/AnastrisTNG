@@ -82,3 +82,5 @@ The 14 first-party Python files form an acyclic graph. The other two package tre
 28. Reproduced an empty result for an iterator of valid field names. Checked first-occurrence order, duplicate names and invalid entries.
 
 29. Removed duplicate lazy forwarding and local index initialization. Verified standalone and merged snapshots, retry, unit conversion, API and local zoom behavior.
+
+30. Extended the AST boundaries and verified the workflow structure and installed dependency parser configuration. The two installation paths share the same package smoke test.
