@@ -1,9 +1,4 @@
-include LICENSE
+# Setuptools before 66.1 needs the dynamic dependencies file explicitly.
 include requirements.txt
-include README.md
-recursive-include src/AnastrisTNG *.py
-recursive-include src/AnastrisTNG/illustris_python *.py
-recursive-include src/AnastrisTNG/pytreegrav *.py
-include src/AnastrisTNG/illustris_python/LICENSE
-include src/AnastrisTNG/pytreegrav/LICENSE
-include examples *.ipynb
+include src/AnastrisTNG/illustris_python/LICENSE.md
+include src/AnastrisTNG/pytreegrav/LICENSE.txt

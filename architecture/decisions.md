@@ -35,3 +35,7 @@ Bound contexts intentionally reuse the same discovered field metadata. Return a 
 ## 009 — Use one local zoom reader
 
 Select each family through pynbody, then read its FoF and outer-fuzz data with the bundled adapter. Preserve the local zoom's expanded field list, DM mass synthesis, allocation order and eager decoration. Remote zooms keep their independent lazy selection.
+
+## 010 — Keep one runtime dependency list
+
+Setuptools reads requirements.txt through dynamic metadata. This keeps pip -r and wheel dependencies aligned. The build backend minimum is 62.6.0. Keep the requirements file explicit in the source manifest for older backends. Include the two bundled libraries' actual license paths. Retain existing project license metadata pending a Python 3.8 support decision.

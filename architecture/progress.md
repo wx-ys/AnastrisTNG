@@ -40,3 +40,5 @@ The 14 first-party Python files form an acyclic graph. The other two package tre
 7. Reproduced a clear() on a child view removing the parent's loadable keys. The regression now passes, alongside alias and local masked-merge checks.
 
 8. Removed four per-family local zoom implementations and unreachable Halo branches. Verified all families, non-default order, original membership labels, custom gas fields, DM mass and the remote shared-chunk case.
+
+9. Built baseline and updated wheels from source archives. All 11 requirements and Python support metadata matched. Both third-party licenses are present. Verified builds with setuptools 62.6.0 and 84.2.1 and checked the installed wheel. The newer backend warns about legacy license metadata.
