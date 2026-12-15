@@ -1,0 +1,28 @@
+# Architecture work log
+
+## Baseline at 6b61224
+
+The 14 first-party Python files form an acyclic graph. The other two package trees are bundled dependencies. Local verification used Python 3.13.18, pynbody 2.8.0, NumPy 2.5.5 and h5py 3.16.0. Of 104 tests, 96 passed and eight public comparisons skipped without credentials or external data. An initial Windows file-lock failure disappeared with a shorter temporary directory. Historical local test and planning files were deliberately excluded in 70a50eb. Only maintained checks and records are included here.
+
+## Work pool
+
+| Area | Baseline finding and acceptance check | Status |
+| --- | --- | --- |
+| Imports and developer workflow | Seven wildcard imports in first-party code. Manual CI checked installation only. Preserve named exports, check boundaries and run offline tests | In progress |
+| Catalogue and snapshot state | Duplicated Halo/Subhalo views, column conversion and local field discovery. Check deferred cells, view invalidation and unknown columns | Open |
+| Particle loading | Repeated family IDs, four zoom branches, two lazy forwarding paths and repeated set-up. Preserve family order, units, masks and membership | Open |
+| Storage and configuration | Repeated cache path defaults, run selection and resource locking. Verify failures, contention and offline replay | Open |
+| Scientific schema | Rebuilt dictionaries, duplicate keys and separate scalar/vector conversions. Compare units, dtype and values across supported fields | Open |
+| Analysis | Repeated gravity, centering and photometry. Preserve public functions, view-specific defaults and derived-array registration | Open |
+| Packaging | requirements and pyproject duplicate runtime dependencies. Verify wheel metadata and source archive contents | Open |
+| Progress, errors and credentials | Shared display and HTTP policy already in place. Preserve retry limits, offline errors and unredirected key. Review broad exception handlers at touched boundaries | Open |
+
+## Decisions requiring a maintainer
+
+* Changing the persistent cache format or invalidating existing caches requires an explicit compatibility and migration policy.
+* Removing legacy public imports, changing printed diagnostics to raised errors, altering scientific prescriptions or tuning model parameters requires a user-facing decision and reference results. Keep distinct HI/H2 models, local and remote ID scan order and optional real-data checks.
+* Changes to bundled library algorithms or the supported Python and pynbody floors require separate compatibility review.
+
+## Completed batches
+
+1. Recorded the ownership map, dependency checks and baseline. Enabled pull-request tests without credentials.

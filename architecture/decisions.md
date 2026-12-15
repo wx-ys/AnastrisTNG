@@ -1,0 +1,9 @@
+# Architecture decisions
+
+## 001 — Preserve the local, remote and offline contracts
+
+Repeated merges, lazy fields and notebook presentation are product behavior. Changes 394a2ab, ee8b0b3, 7e04f6c, 395cdeb, 1e3a215 and 7dc4052 document why row masks, partial cache reuse, deferred reads, progress frames and integer boundaries matter. Share field conventions and array construction. Keep different row provenance, persistence and recovery rules at their source. A replacement repository interface would duplicate pynbody and require simultaneous changes to every reader.
+
+## 002 — Check boundaries in the existing unittest suite
+
+Run offline tests on pull requests. Keep the manual installation matrix, authenticated comparisons and isolated pynbody installation diagnostic. Resolve imports with the standard library AST including function-local imports. Reject cycles and back edges from foundation modules. This gives new modules a check without a second build system, service credentials or a hand-maintained per-edge allowlist. Include test source and these records in Git while keeping unrelated local notes ignored.
