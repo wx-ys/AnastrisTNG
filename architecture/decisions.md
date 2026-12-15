@@ -95,3 +95,7 @@ Resolve missing Snapshot attributes through properties only after AttributeError
 ## 024 — Discover families in later snapshot shards
 
 TNGload owns local particle schema discovery. Trust global particle totals to avoid scanning for absent families. Stop once all nonempty families are known or the available prefix ends. Without chunk counts preserve the first-file behavior. Retain the original public display order independently of where a family is first encountered.
+
+## 025 — Share the particle type numbers without conflating order
+
+TNGload derives the public name-to-number maps from illustris_python.util.partTypeNum. TNGapi re-exports its established names. The independent local column reader no longer imports the HTTP implementation for constants. The API, field display, lazy dtype precedence and particle selection intentionally use four different orders.

@@ -13,7 +13,13 @@ from AnastrisTNG.illustris_python.snapshot import loadSubset, snapPath
 from AnastrisTNG.illustris_python.util import partTypeNum
 from AnastrisTNG.TNGunits import snapshot_pa_name, snapshot_units
 
-_FAMILY_ORDER = ['dm', 'gas', 'star', 'bh']
+# HDF5 numbering is defined by the bundled reader. Public API iteration,
+# lazy dtype precedence and selection order are separate contracts.
+_PART_TYPE = {name: partTypeNum(name) for name in ("gas", "dm", "star", "bh")}
+_ZOOM_PART_TYPE = {**_PART_TYPE, **{name: partTypeNum(name) for name in ("dmlowres", "tracer")}}
+_CATALOG = {"Halo": "Group", "Subhalo": "Subhalo"}
+_FAMILY_ORDER = ("dm", "gas", "star", "bh")
+_PARTICLE_ORDER = ("dm", "star", "gas", "bh")
 
 
 def particle_id_dtype(arrays):
@@ -62,7 +68,7 @@ def _local_particle_fields(base, snap):
     import h5py
     from .illustris_python.snapshot import getNumPart
 
-    types = {family: partTypeNum(family) for family in ("gas", "star", "dm", "bh")}
+    types = {family: _PART_TYPE[family] for family in ("gas", "star", "dm", "bh")}
     fields = {}
 
     def collect(file, families):

@@ -86,9 +86,13 @@ class SnapshotTest(SnapshotFixture):
         self.assertIn("rho", obj.loadable_keys("gas"))
 
     def test_family_numbers_selectors_and_public_aliases(self):
-        from AnastrisTNG import TNGapi, get_parttype
+        from AnastrisTNG import TNGapi, TNGload, get_parttype
         from AnastrisTNG.illustris_python.util import partTypeNum
 
+        self.assertIs(TNGapi.PART_TYPE, TNGload._PART_TYPE)
+        self.assertIs(TNGapi.ZOOM_PART_TYPE, TNGload._ZOOM_PART_TYPE)
+        self.assertIs(TNGapi.CATALOG, TNGload._CATALOG)
+        self.assertEqual(self.snap.load_particle_para["particle_field"], "dm,star,gas,bh")
         self.assertEqual(list(TNGapi.PART_TYPE), ["gas", "dm", "star", "bh"])
         self.assertEqual(set(TNGapi.ZOOM_PART_TYPE.values()), set(range(6)))
         for family, number in TNGapi.ZOOM_PART_TYPE.items():

@@ -33,13 +33,13 @@ from pynbody.family import get_family
 
 from .TNGunits import RUN_DEFAULTS as _RUN_DEFAULTS, groupcat_units, parameter_all_Description, snapshot_pa_name, snapshot_units
 from .TNGgroupcat import _check_mirror_header, local_snapshot_header
-from .TNGload import concatenate_particle_arrays
+from .TNGload import (
+    _CATALOG as CATALOG, _PART_TYPE as PART_TYPE, _ZOOM_PART_TYPE as ZOOM_PART_TYPE,
+    concatenate_particle_arrays,
+)
 from .TNGparticlecache import ParticleRowCache, missing_rows
 
-PART_TYPE = {"gas": 0, "dm": 1, "star": 4, "bh": 5}
-ZOOM_PART_TYPE = {**PART_TYPE, "dmlowres": 2, "tracer": 3}
 API_TYPE = {"gas": "gas", "dm": "dm", "star": "stars", "bh": "bhs"}
-CATALOG = {"Halo": "Group", "Subhalo": "Subhalo"}
 _SUPPORTED_RUNS = frozenset(_RUN_DEFAULTS)
 _CATALOG_RANGE_WORKERS = 3
 _CATALOG_RANGE_LIMIT = 1024**2

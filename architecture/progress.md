@@ -70,3 +70,5 @@ The 14 first-party Python files form an acyclic graph. The other two package tre
 22. Reproduced suppressed runtime errors and an invalid gravity sample during a velocity-only shift. Added assertions for both, including the coordinate lock. The architecture test now rejects bare except handlers.
 
 23. Reproduced a missing stellar family when the first shard held no stars. Verified subsequent field access, bounded shard opening and the partial-mirror fallback.
+
+24. Migrated numeric family and group mappings to one definition. Verified exact aliases, discovery order, late reads, local and remote cluster zooms and subhalo selection.

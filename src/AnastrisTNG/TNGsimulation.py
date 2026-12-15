@@ -22,7 +22,9 @@ from .TNGgroupcat import (
     loadSingle, local_snapshot_header, simsnap_cover, simsnap_merge, subhaloproperties, subhalosproperty,
 )
 from .TNGhalo import Halo, Halos
-from .TNGload import _TNGSimSnap, particle_id_dtype
+from .TNGload import (
+    _CATALOG, _PART_TYPE, _PARTICLE_ORDER, _TNGSimSnap, _ZOOM_PART_TYPE, particle_id_dtype,
+)
 from .TNGmergertree import _GALAXY_FIELDS, _MERGER_FIELDS, galaxy_evolution, halo_evolution, merger_history
 from .TNGsnapshot import _apply_rotation, _center, _vel_center, _wrap_if_needed
 from .TNGsubhalo import Subhalo, Subhalos
@@ -467,13 +469,11 @@ class Snapshot(_TNGSimSnap):
         Uses the same file order and disk cache as a standalone load_particle
         object. A cutout requests the field itself on a cache miss.
         """
-        from .TNGapi import CATALOG, PART_TYPE, ZOOM_PART_TYPE
-
-        if groupType not in (*CATALOG, "Zoom") or not isinstance(ID, (int, np.integer)) or ID < 0:
+        if groupType not in (*_CATALOG, "Zoom") or not isinstance(ID, (int, np.integer)) or ID < 0:
             raise ValueError("Expected Halo, Subhalo or Zoom and a non-negative integer ID")
         if groupType == "Zoom" and self.properties["run"] != "TNG-Cluster":
             raise ValueError("Zoom selections require TNG-Cluster")
-        families = ZOOM_PART_TYPE if groupType == "Zoom" else PART_TYPE
+        families = _ZOOM_PART_TYPE if groupType == "Zoom" else _PART_TYPE
         if family not in families:
             raise ValueError(f"Expected one of {', '.join(families)}")
         names = self.loadable_parameters["snapshots"].get(family, {})
@@ -497,7 +497,7 @@ class Snapshot(_TNGSimSnap):
                 if count:
                     values = data[key]
         elif self._source is None:
-            subset = getSnapOffsets(self.properties["filedir"], self.snapshot, ID, CATALOG[groupType])
+            subset = getSnapOffsets(self.properties["filedir"], self.snapshot, ID, _CATALOG[groupType])
             count = int(subset["lenType"][families[family]])
         else:
             counts = self._source.particle_counts(groupType, ID)
@@ -566,8 +566,6 @@ class Snapshot(_TNGSimSnap):
 
     def _read_local_zoom(self, ID, order):
         """Load both FoF and outer-fuzz particles from one original TNG-Cluster zoom."""
-        from .illustris_python.util import partTypeNum
-
         base = self.properties["filedir"]
         offsets = getSnapOffsets(base, self.snapshot, ID, "Group")
         halo = loadSingle(base, self.snapshot, haloID=ID)
@@ -575,7 +573,7 @@ class Snapshot(_TNGSimSnap):
             raise AssertionError("Error: loadOriginalZoom() only for the TNG-Cluster simulation.")
         row = np.flatnonzero(offsets["HaloIDs"] == halo["GroupOrigHaloID"])[0]
         lengths = offsets["GroupsTotalLengthByType"][row] + offsets["OuterFuzzTotalLengthByType"][row]
-        counts = {fam: int(lengths[partTypeNum(fam)]) for fam in ("dm", "star", "gas", "bh")}
+        counts = {fam: int(lengths[_PART_TYPE[fam]]) for fam in _PARTICLE_ORDER}
         f = new(order=order, class_=_TNGSimSnap, **counts)
         params = self.load_particle_para
         for family in params["particle_field"].split(","):
@@ -607,11 +605,10 @@ class Snapshot(_TNGSimSnap):
         dm_mass = 'Masses' in fields.get('dm', [])
         if dm_mass:
             fields['dm'].remove('Masses')
-        pt = {'dm': 1, 'star': 4, 'gas': 0, 'bh': 5}
         if self._source is None:
             subset = getSnapOffsets(self.properties['filedir'], self.snapshot, ID,
                                     'Group' if groupType == 'Halo' else 'Subhalo')
-            counts = {fam: int(subset['lenType'][pt[fam]]) for fam in families}
+            counts = {fam: int(subset['lenType'][_PART_TYPE[fam]]) for fam in families}
             data = {fam: loadSubset(self.properties['filedir'], self.snapshot, fam,
                                     names, subset=subset) for fam, names in fields.items()
                     if counts[fam] and names}
@@ -623,7 +620,7 @@ class Snapshot(_TNGSimSnap):
             counts = {fam: len(data[fam]['ParticleIDs']) if fam in data else 0 for fam in families}
 
         f = new(order=order, class_=_LazySnap,
-                **{fam: counts.get(fam, 0) for fam in pt})
+                **{fam: counts.get(fam, 0) for fam in _PARTICLE_ORDER})
         other = 'Subhalo' if groupType == 'Halo' else 'Halo'
         for fam, count in counts.items():
             if not count:
@@ -638,7 +635,7 @@ class Snapshot(_TNGSimSnap):
             particles[groupType + 'ID'] = np.full(count, ID, dtype=np.int32)
             particles[other + 'ID'] = np.full(count, -1, dtype=np.int32)
             if self._source is None:
-                offset = int(subset['offsetType'][pt[fam]])
+                offset = int(subset['offsetType'][_PART_TYPE[fam]])
                 f._loaded_index[fam] = np.arange(offset, offset + count, dtype=np.int64)
             else:
                 origin = int(ID) if groupType == 'Halo' else -1 - int(ID)
@@ -708,7 +705,7 @@ class Snapshot(_TNGSimSnap):
 
     def __set_load_particle(self):
         pa = {}
-        pa['particle_field'] = 'dm,star,gas,bh'
+        pa['particle_field'] = ",".join(_PARTICLE_ORDER)
         pa['Basefields'] = list(_BASE_FIELDS)
         pa['star_fields'] = []
         pa['gas_fields'] = []
