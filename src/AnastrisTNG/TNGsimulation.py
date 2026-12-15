@@ -166,15 +166,9 @@ class Snapshot(_TNGSimSnap):
 
     def _init_local_fields(self, base, snap):
         """Use the same HDF5 key order for descriptions and lazy field lookup."""
-        from .illustris_python.util import partTypeNum
-        from .TNGload import _LazyCtx
+        from .TNGload import _LazyCtx, _local_particle_fields
 
-        fields = {}
-        with h5py.File(snapPath(base, snap), "r") as file:
-            for family in ("gas", "star", "dm", "bh"):
-                group = f"PartType{partTypeNum(family)}"
-                if group in file:
-                    fields[family] = tuple(file[group])
+        fields = _local_particle_fields(base, snap)
 
         self.loadable_parameters = {
             "groupcatalogs": {

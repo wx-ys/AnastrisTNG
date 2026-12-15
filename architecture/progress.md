@@ -68,3 +68,5 @@ The 14 first-party Python files form an acyclic graph. The other two package tre
 21. Simulated a non-autocommit connection default and verified the explicit writer lock, rollback after later validation failure, concurrent overlap and damage repair.
 
 22. Reproduced suppressed runtime errors and an invalid gravity sample during a velocity-only shift. Added assertions for both, including the coordinate lock. The architecture test now rejects bare except handlers.
+
+23. Reproduced a missing stellar family when the first shard held no stars. Verified subsequent field access, bounded shard opening and the partial-mirror fallback.

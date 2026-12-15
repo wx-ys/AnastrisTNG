@@ -57,6 +57,42 @@ def pynbody_to_hdf(hdf_keys):
     return m
 
 
+def _local_particle_fields(base, snap):
+    """Read one schema per family, in the historical public display order."""
+    import h5py
+    from .illustris_python.snapshot import getNumPart
+
+    types = {family: partTypeNum(family) for family in ("gas", "star", "dm", "bh")}
+    fields = {}
+
+    def collect(file, families):
+        for family in families:
+            group = f"PartType{types[family]}"
+            if group in file:
+                fields[family] = tuple(file[group])
+
+    with h5py.File(snapPath(base, snap), "r") as file:
+        collect(file, types)
+        header = file["Header"].attrs
+        count = int(header.get("NumFilesPerSnapshot", 1))
+        if count <= 1 or len(fields) == len(types) or "NumPart_Total" not in header:
+            return fields
+        totals = getNumPart(header)
+
+    pending = {family for family, pt in types.items() if totals[pt] and family not in fields}
+    for chunk in range(1, count):
+        if not pending:
+            break
+        try:
+            with h5py.File(snapPath(base, snap, chunk), "r") as file:
+                collect(file, pending)
+        except FileNotFoundError:
+            # A partial local output still supports reads from its available prefix.
+            break
+        pending.difference_update(fields)
+    return {family: fields[family] for family in types if family in fields}
+
+
 def _first_field_spec(basepath, snap, parttype, field):
     """Read metadata from the first chunk containing this particle type."""
     import h5py

@@ -91,3 +91,7 @@ The row cache uses BEGIN IMMEDIATE to recheck coverage under a write lock. On in
 ## 023 — Propagate failures outside the actual fallback
 
 Resolve missing Snapshot attributes through properties only after AttributeError. A data-source failure or interrupt must remain visible. A pure velocity shift has no new position at which to sample gravity. Keep the existing reference position for actual position shifts.
+
+## 024 — Discover families in later snapshot shards
+
+TNGload owns local particle schema discovery. Trust global particle totals to avoid scanning for absent families. Stop once all nonempty families are known or the available prefix ends. Without chunk counts preserve the first-file behavior. Retain the original public display order independently of where a family is first encountered.
