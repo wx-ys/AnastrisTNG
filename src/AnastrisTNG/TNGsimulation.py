@@ -3,6 +3,7 @@ Load illustrisTNG data and process it.
 '''
 
 from copy import deepcopy
+from typing import Sequence as _Sequence
 
 from pynbody.snapshot import SimSnap, new
 from pynbody import filt
@@ -18,6 +19,7 @@ from AnastrisTNG.illustris_python.snapshot import (
 from AnastrisTNG.TNGsnapshot import *
 from AnastrisTNG.TNGunits import *
 from AnastrisTNG.TNGmergertree import *
+from .TNGmergertree import _GALAXY_FIELDS, _MERGER_FIELDS
 from AnastrisTNG.Anatools import ang_mom
 from AnastrisTNG.TNGload import _TNGSimSnap, particle_id_dtype
 from AnastrisTNG.TNGsubhalo import Subhalos, Subhalo
@@ -225,7 +227,7 @@ class Snapshot(_TNGSimSnap):
     def galaxy_evolution(
         self,
         subID,
-        fields: List[str] = ['SnapNum', 'SubfindID'],
+        fields: _Sequence[str] = _GALAXY_FIELDS,
         physical_units: bool = True,
     ):
 
@@ -255,7 +257,7 @@ class Snapshot(_TNGSimSnap):
     def merger_history(
         self,
         subID,
-        fields: List[str] = ['SubfindID', 'SubhaloMassType', 'SnapNum'],
+        fields: _Sequence[str] = _MERGER_FIELDS,
         minMassRatio: float = 1e-10,
         massPartType: str = 'stars',
         physical_units: bool = True,

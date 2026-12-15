@@ -19,3 +19,7 @@ Use one lock-and-recheck protocol for JSON, HDF5 columns and SQLite initializati
 ## 005 — Bind catalogue behavior to views and read schemas as metadata
 
 _CatalogueViews owns membership, staleness and aggregation. _CataloguedHalo owns one catalogue row. Subhalo matching and ancestor scope remain specific to subhalos. Star_birth keeps Basehalo without a catalogue loader. Local discovery reads group names in shard order instead of assuming a second row and valid particle offsets. Full local rows require known units. Snapshot column queries also allow unknown fields and counts.
+
+## 006 — Use one epoch conversion for SubLink results
+
+Parse a and h as unit tokens and apply one scalar or a scale per branch row. Preserve the multiplication order of scalar conversions and native dtypes when no conversion applies. Both Snapshot and standalone functions share immutable field defaults.
