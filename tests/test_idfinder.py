@@ -57,6 +57,23 @@ class IDFinderTest(unittest.TestCase):
                 self.assertEqual(ids.tolist(), [low, high])
                 self.assertEqual(ids.dtype, np.uint64)
 
+    def test_range_straddling_signed_boundary_matches_only_two_neighbors(self):
+        boundary = 2**63
+        candidates = np.array(range(boundary - 4, boundary + 5), dtype="u8")
+        for finder in self.snapshot(candidates):
+            with self.subTest(remote=finder._source is not None):
+                result = finder.find(range(boundary - 1, boundary + 1), self.field, [], progress=False)
+                self.assertEqual(result[self.field].tolist(), [boundary - 1, boundary])
+
+    def test_matches_across_internal_blocks_and_past_last_query(self):
+        rows = np.arange(131_109, dtype="u8")
+        wanted = [0, 65_535, 65_536, 65_537, 131_071, 131_072]
+        for finder in self.snapshot(rows):
+            result = finder.find(wanted, self.field, [], progress=False)
+            self.assertEqual(result[self.field].tolist(), wanted)
+            missing = finder.find([-2, -1], self.field, [], progress=False)
+            self.assertEqual(missing[self.field].size, 0)
+
     def test_negative_ids_do_not_wrap_or_match_unsigned_values(self):
         high = 2**64 - 1
         for finder in self.snapshot(np.array([-1], dtype="i8"), np.array([high], dtype="u8")):
@@ -114,3 +131,9 @@ class IDFinderTest(unittest.TestCase):
             mirror.find(1.5, self.field, [])
         with self.assertRaisesRegex(ValueError, "one-dimensional integer ID column"):
             mirror.find(1, self.weight, [])
+
+        local, mirror = self.snapshot(np.array([True, False, True]))
+        result = local.find([False, True], self.field, [], progress=False)
+        self.assertEqual(result[self.field].tolist(), [True, False, True])
+        with self.assertRaisesRegex(ValueError, "requires integer IDs"):
+            mirror.find(True, self.field, [])

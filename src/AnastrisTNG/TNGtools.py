@@ -754,9 +754,9 @@ class IDFinder:
         Accepts scalar IDs or array-like inputs.
         """
         ids = np.asarray(findID)
-        # A Python list mixing small ints and uint64-sized ints can promote
+        # An integer sequence spanning the signed/unsigned boundary can promote
         # to float64. Recover the original integers before deduplication.
-        if ids.dtype.kind == "f" and isinstance(findID, (list, tuple)):
+        if ids.dtype.kind == "f" and isinstance(findID, (list, tuple, range)):
             original = np.asarray(findID, dtype=object)
             if all(isinstance(item, (int, np.integer)) for item in original.flat):
                 ids = original
@@ -837,10 +837,15 @@ class IDFinder:
             return np.zeros_like(values, dtype=bool)
         if wanted.size == 1 and wanted.dtype == values.dtype:
             return values == wanted[0]
-        indices = np.searchsorted(wanted, values)
-        valid = indices < wanted.size
-        mask = np.zeros_like(values, dtype=bool)
-        mask[valid] = wanted[indices[valid]] == values[valid]
+        # Bound the temporary search indices independently of the HDF5 read size.
+        mask = np.empty_like(values, dtype=bool)
+        step = 65_536
+        for start in range(0, len(values), step):
+            block = values[start:start + step]
+            indices = np.searchsorted(wanted, block)
+            # Insertions past the end cannot equal the largest requested ID.
+            np.minimum(indices, wanted.size - 1, out=indices)
+            mask[start:start + step] = wanted[indices] == block
         return mask
 
     @staticmethod

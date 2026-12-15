@@ -55,3 +55,7 @@ Use common kernel inputs and native unit construction. Target queries use only t
 ## 014 — Discover local particle fields once
 
 Read each family group once and derive the existing description, lookup and membership structures from that ordered sequence. Use the bundled type resolver and row zero for global snapshot offsets. Keep the existing lazy binding protocol and the distinct API discovery path.
+
+## 015 — Bound matching scratch space
+
+Limit binary-search temporary arrays to 65,536 rows, independently of I/O chunk size. Recover Python range integers before NumPy can merge adjacent large IDs. This preserves source ordering, early stops and the single-element fast path.

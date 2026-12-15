@@ -50,3 +50,5 @@ The 14 first-party Python files form an acyclic graph. The other two package tre
 12. Migrated Snapshot, Basehalo and TNGtools to shared analysis code. Tests cover mass weighting, NumPy positions, default radii, analytical two-particle results, caching and mixed-width softening against double precision.
 
 13. One-group HDF5 catalogues reproduced a None offset failure on a late gas read. Verified the fix with the new one-group fixture, existing metadata, masked-merge, late-unit and partial-output checks.
+
+14. A range crossing 2^63 selected nine candidates instead of two in the local reader. Added coverage for this boundary, mixed boolean queries and block transitions. Rechecked local workers and remote mirrors.
