@@ -55,6 +55,27 @@ def _vel_center(sim, pos, r_cal, *, warn=False):
     raise ValueError("Insufficient particles around center to get velocity")
 
 
+def _wrap_if_needed(sim, boxsize):
+    """Wrap once if any coordinate spans more than half the periodic box."""
+    for axis in "xyz":
+        values = sim[axis]
+        if values.max() - values.min() > boxsize / 2:
+            print("On the edge of the box, move to center")
+            sim.wrap()
+            return True
+    return False
+
+
+def _apply_rotation(target, matrix):
+    """Select the pynbody rotation API before it can mutate any particle arrays."""
+    rotate = getattr(target, "_transform", None)
+    if rotate is None:
+        rotate = getattr(target, "transform", None)
+    if rotate is None:
+        rotate = target.rotate
+    return rotate(matrix)
+
+
 class _CatalogueViews:
     """Cache object views until a particle merge changes their row selections."""
 
@@ -434,7 +455,7 @@ class Basehalo(SubSnap):
             cen = self.center(mode='ssc')
         try:
             R = virial_radius(self, cen=cen, overden=overden, rho_def=rho_def, r_max=self['r'].max())
-        except:
+        except Exception:
             print(r'It is so weird. Rvir > r_max, use 5xr_max to calculate it')
             R = virial_radius(self, cen=cen, overden=overden, rho_def=rho_def, r_max=5*self['r'].max())
         return R
@@ -592,33 +613,30 @@ class Basehalo(SubSnap):
         '''sum of something'''
         return np.sum(self._sele_family(calfor, **kwargs)[calpa])
     
+    def _uses_ancestor(self):
+        # Even a locked Snapshot owns the coordinate frame of all its views.
+        return len(self) != len(self.ancestor) or hasattr(self.ancestor, "_canloadPT")
+
+    def _transform_target(self):
+        # A standalone full view needs pynbody's implementation, bypassing
+        # these overrides without switching to its underlying snapshot.
+        return self.ancestor if self._uses_ancestor() else super()
+
     def check_boundary(self) -> bool:
         """
         Check if any particle lay on the edge of the box.
         """
         boxsize = self.properties['boxsize'].in_units(self['pos'].units, **self.conversion_context())
-        if (len(self) != len(self.ancestor)) or (hasattr(self.ancestor, '_canloadPT')):
+        if self._uses_ancestor():
             return self.ancestor.check_boundary()
-        if (self['x'].max() - self['x'].min()) > (boxsize / 2):
-            print('On the edge of the box, move to center')
-            self.wrap()
-            return True
-        if (self['y'].max() - self['y'].min()) > (boxsize / 2):
-            print('On the edge of the box, move to center')
-            self.wrap()
-            return True
-        if (self['z'].max() - self['z'].min()) > (boxsize / 2):
-            print('On the edge of the box, move to center')
-            self.wrap()
-            return True
-        return False
+        return _wrap_if_needed(self, boxsize)
 
     def shift(self, pos: SimArray = None, vel: SimArray = None, phi: SimArray = None):
         '''
         shift to the specific position
         then set its pos, vel, phi, acc to 0.
         '''
-        if (len(self) != len(self.ancestor)) or (hasattr(self.ancestor, '_canloadPT')):
+        if self._uses_ancestor():
             self.ancestor.shift(pos, vel, phi)
         else:
             if pos is not None:
@@ -686,40 +704,19 @@ class Basehalo(SubSnap):
         return self.r()
 
     def wrap(self, boxsize=None, convention='center'):
-        if (len(self) != len(self.ancestor)) or (hasattr(self.ancestor, '_canloadPT')):
-            self.ancestor.wrap(boxsize, convention)
-        else:
-            super().wrap(boxsize, convention)
+        self._transform_target().wrap(boxsize, convention)
 
     def rotate_x(self, angle):
-        if (len(self) != len(self.ancestor)) or (hasattr(self.ancestor, '_canloadPT')):
-            return self.ancestor.rotate_x(angle)
-        else:
-            return super().rotate_x(angle)
+        return self._transform_target().rotate_x(angle)
 
     def rotate_y(self, angle):
-        if (len(self) != len(self.ancestor)) or (hasattr(self.ancestor, '_canloadPT')):
-            return self.ancestor.rotate_y(angle)
-        else:
-            return super().rotate_y(angle)
+        return self._transform_target().rotate_y(angle)
 
     def rotate_z(self, angle):
-        if (len(self) != len(self.ancestor)) or (hasattr(self.ancestor, '_canloadPT')):
-            return self.ancestor.rotate_z(angle)
-        else:
-            return super().rotate_z(angle)
+        return self._transform_target().rotate_z(angle)
 
     def transform(self, matrix):
-        if (len(self) != len(self.ancestor)) or (hasattr(self.ancestor, '_canloadPT')):
-            try:
-                return self.ancestor._transform(matrix)
-            except:
-                return self.ancestor.transform(matrix)
-        else:
-            try:
-                return super()._transform(matrix)
-            except:
-                return super().transform(matrix)
+        return _apply_rotation(self._transform_target(), matrix)
             
     def __call_r(
         self, callkeys: str = 'r', frac: float = 0.5, calfor: str = 'star', calpa: str ='mass', **kwargs
@@ -798,16 +795,7 @@ class Basehalo(SubSnap):
             return True
 
     def _transform(self, matrix):
-        if (len(self) != len(self.ancestor)) or (hasattr(self.ancestor, '_canloadPT')):
-            try:
-                self.ancestor._transform(matrix)
-            except:
-                self.ancestor.transform(matrix)
-        else:
-            try:
-                super()._transform(matrix)
-            except:
-                super().transform(matrix)
+        _apply_rotation(self._transform_target(), matrix)
 
 
 class _CataloguedHalo(Basehalo):

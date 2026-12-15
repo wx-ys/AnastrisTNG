@@ -24,7 +24,7 @@ from .TNGgroupcat import (
 from .TNGhalo import Halo, Halos
 from .TNGload import _TNGSimSnap, particle_id_dtype
 from .TNGmergertree import _GALAXY_FIELDS, _MERGER_FIELDS, galaxy_evolution, halo_evolution, merger_history
-from .TNGsnapshot import _center, _vel_center
+from .TNGsnapshot import _apply_rotation, _center, _vel_center, _wrap_if_needed
 from .TNGsubhalo import Subhalo, Subhalos
 from .TNGunits import groupcat_units, parameter_all_Description, snapshot_pa_name, snapshot_units
 
@@ -678,20 +678,7 @@ class Snapshot(_TNGSimSnap):
         """
         Check if any particle lay on the edge of the box.
         """
-        if (self['x'].max() - self['x'].min()) > (self.boxsize / 2):
-            print('On the edge of the box, move to center')
-            self.wrap()
-            return
-        if (self['y'].max() - self['y'].min()) > (self.boxsize / 2):
-            print('On the edge of the box, move to center')
-            self.wrap()
-            return
-        if (self['z'].max() - self['z'].min()) > (self.boxsize / 2):
-            print('On the edge of the box, move to center')
-            self.wrap()
-            return
-
-        return
+        _wrap_if_needed(self, self.boxsize)
 
     def __repr__(self):
         return "<Snapshot \"" + self.filename + "\" len=" + str(len(self)) + ">"
@@ -846,30 +833,17 @@ class Snapshot(_TNGSimSnap):
         return angmom
 
     def face_on(self, **kwargs):
-        mode = kwargs.get('mode', 'ssc')
-        alignwith = kwargs.get('alignwith', 'all')
-        rmax = kwargs.get('rmax', None)
-        shift = kwargs.get('shift', True)
-        alignmode = kwargs.get('alignmode', 'jc')
-
+        mode = kwargs.get("mode", "ssc")
         self.check_boundary()
         pos_center = self.center(mode=mode)
         vel_center = self.vel_center(mode=mode)
-
         self.ancestor.shift(pos=pos_center, vel=vel_center)
-        if alignmode == 'jc':
-            angmom = self.ang_mom_vec(alignwith=alignwith, rmax=rmax)
-        elif alignmode == 'jabs':
-            angmom = self.ang_mom_vec(alignwith=alignwith, rmax=rmax)
-        else:
-            angmom = self.ang_mom_vec(alignwith=alignwith, rmax=rmax)
-
-        trans = calc_faceon_matrix(angmom)
-        if shift:
-            self._transform(trans)
-        else:
+        # Snapshot has always used angular momentum for every alignmode.
+        angmom = self.ang_mom_vec(alignwith=kwargs.get("alignwith", "all"), rmax=kwargs.get("rmax"))
+        matrix = calc_faceon_matrix(angmom)
+        if not kwargs.get("shift", True):
             self.ancestor.shift(pos=-pos_center, vel=-vel_center)
-            self._transform(trans)
+        _apply_rotation(self, matrix)
 
     @property
     def GC_loaded_Subhalo(self):

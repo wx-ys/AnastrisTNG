@@ -79,3 +79,7 @@ Resolve the default directory at construction time, once for both public readers
 ## 020 — Keep failed local reads retryable
 
 For a single family gather before allocating, because pynbody may promote siblings on the last allocation. For full snapshots stream into the destination and remove only newly created names on failure. Re-raise the original error or interrupt. This avoids a second full-sized snapshot buffer.
+
+## 021 — Select the coordinate owner before applying a transformation
+
+Resolve the available pynbody rotation method before invoking it. Never repeat a partially applied transformation on error. Selections of a managed Snapshot delegate to the ancestor, while full standalone views retain their own conversion context and public return values. Snapshot.face_on uses the same rotation selector.
