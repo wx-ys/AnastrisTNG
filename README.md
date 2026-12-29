@@ -39,6 +39,12 @@ For downloaded data, replace the line that opens the snapshot.
 snap = Snapshot("/data/TNG50-1/output", 99)
 ```
 
+## Reuse an API cache
+
+`Snapshot.from_api` and `IDFinder.from_api` share `~/.cache/AnastrisTNG/` by default. To choose another location, pass `cache_dir` pointing to the directory that contains the simulation folders.
+
+Open `README.md` in that directory for a ready-to-run offline example with the actual path, simulation and snapshot number. AnastrisTNG adds it when you use the cache with `offline=False` and leaves existing files of that name untouched. With `offline=True`, only previously cached data and any supplied `local_dir` mirror are available.
+
 ## Find particles by ID
 
 Set `TNG_API_KEY` and supply your parent particle IDs as `star_ids`. The first lookup scans snapshot chunks sequentially and caches the ID columns on disk. Changing the IDs does not require downloading those columns again. An offline lookup raises an error if any required data are missing.

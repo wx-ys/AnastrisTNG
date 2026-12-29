@@ -1,4 +1,5 @@
 """Compare API reads with local snapshots and public reference cutouts."""
+import errno
 import io
 import json
 import os
@@ -184,17 +185,86 @@ class SnapshotFixture(unittest.TestCase):
 
 
 class RemoteSnapshotTest(SnapshotFixture):
+    def run_cache_example(self):
+        readme = (self.cache / "README.md").read_text(encoding="utf-8")
+        namespace = {}
+        with patch("AnastrisTNG.TNGapi.urlopen", side_effect=AssertionError("unexpected HTTP")), \
+                patch("sys.stdout", new_callable=io.StringIO):
+            for block in readme.split("```python\n")[1:]:
+                exec(block.split("\n```", 1)[0], namespace)
+        return namespace
+
+    def test_cache_readme_reopens_snapshot_from_a_different_working_directory(self):
+        self.cache = self.cache.with_name("用户's cache")
+        previous = Path.cwd()
+        try:
+            os.chdir(self.cache.parent)
+            online = Snapshot.from_api("TNG50-1", 99, cache_dir=self.cache.name, api_key="private-key", progress=False)
+            density = online.read_particle_field(0, "gas", "rho")
+        finally:
+            os.chdir(previous)
+        readme = (self.cache / "README.md").read_text(encoding="utf-8")
+        self.assertNotIn("private-key", readme)
+        self.assertIn("TNG_API_KEY", readme)
+        self.assertIn("snap_099", readme)
+        offline = self.run_cache_example()["snap"]
+        self.assertTrue(offline._source.offline)
+        self.assertEqual(offline._source.root, self.cache.resolve() / "TNG50-1/snap_099")
+        np.testing.assert_array_equal(offline.read_particle_field(0, "gas", "rho"), density)
+
+    def test_idfinder_only_cache_readme_reopens_cached_chunks(self):
+        base = self.prepare_tracer_files()
+        expected = self.tracer_finder().find_tracers(base)
+        self.assertFalse((self.cache / "TNG50-1/snap_099/header.json").exists())
+        finder = self.run_cache_example()["finder"]
+        self.assertTrue(finder._source.offline)
+        np.testing.assert_array_equal(finder.find_tracers(base)["TracerID"], expected["TracerID"])
+
+    def test_cache_readme_for_late_write_with_local_mirror(self):
+        with h5py.File(self.local / "snapdir_099/snap_099.1.hdf5", "r+") as file:
+            del file["PartType4/ParticleIDs"]
+        online = self.remote(local_dir=self.local, api_key="test")
+        self.assertFalse(self.cache.exists())
+        ids = online.read_particle_field(0, "star", "iord", groupType="Halo")
+        offline = self.run_cache_example()["snap"]
+        self.assertEqual(Path(offline._source.local), self.local.resolve())
+        np.testing.assert_array_equal(offline.read_particle_field(0, "star", "iord", groupType="Halo"), ids)
+
+    def test_cache_readme_backfill_preserves_user_files_and_offline_reads(self):
+        self.remote(api_key="test")
+        path = self.cache / "README.md"
+        path.unlink()
+        self.calls.clear()
+        self.remote(offline=True)
+        self.assertFalse(path.exists())
+        self.remote()
+        self.assertTrue(path.is_file())
+        path.write_text("My notes", encoding="utf-8")
+        self.remote()
+        self.assertEqual(path.read_text(encoding="utf-8"), "My notes")
+        self.assertFalse(self.calls)
+
+    def test_readme_publication_failure_does_not_block_reads(self):
+        with patch("AnastrisTNG.TNGapi.os.link", side_effect=PermissionError("read-only")):
+            self.assertEqual(self.remote(api_key="test").snapshot, 99)
+        self.assertFalse((self.cache / "README.md").exists())
+        self.assertFalse(list(self.cache.rglob("*.part")))
+        with patch("AnastrisTNG.TNGapi.os.link", side_effect=OSError(errno.ENOSYS, "no hard links")):
+            self.remote()
+        self.assertEqual(self.run_cache_example()["snap"].snapshot, 99)
+
     def test_default_cache_created_on_first_online_write(self):
         home = self.cache.parent / "home"
         expected = home / ".cache/AnastrisTNG/TNG50-1/snap_099"
         with patch("pathlib.Path.home", return_value=home):
             with self.assertRaisesRegex(RemoteDataError, "Offline cache miss"):
                 Snapshot.from_api("TNG50-1", 99, offline=True, progress=False)
-            self.assertFalse(expected.exists())
+            self.assertFalse(expected.parent.parent.exists())
             online = Snapshot.from_api("TNG50-1", 99, api_key="test", progress=False)
             self.assertEqual(online._source.root, expected)
             self.assertTrue((expected / "header.json").is_file())
             self.assertTrue((expected.parent / "simulation.json").is_file())
+            self.assertTrue((expected.parent.parent / "README.md").is_file())
 
     def test_cache_locks_live_in_each_resource_directory(self):
         with patch("AnastrisTNG.TNGapi.FileLock", wraps=FileLock) as locks:

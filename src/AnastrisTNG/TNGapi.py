@@ -24,6 +24,7 @@ import numpy as np
 from filelock import FileLock
 from dotenv import dotenv_values
 
+from ._cache_readme import cache_readme
 from ._progress import open_progress, progress_visible, validate_progress
 from .illustris_python.groupcat import gcPath, offsetPath, loadSingle
 from .illustris_python.sublink import loadTree, treePath
@@ -563,28 +564,6 @@ def write_json(path, value):
         tmp.write_text(json.dumps(value), encoding="utf8")
 
 
-@contextmanager
-def _cache_miss(path, *, lock=None, check_access=None):
-    """Readers need no locks. A waiting writer must recheck after acquiring the lock."""
-    if path.is_file():
-        yield False
-        return
-    if check_access is not None:
-        check_access()  # An offline miss must leave no directories or lock files.
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with lock if lock is not None else _cache_lock(path):
-        yield not path.is_file()
-
-
-def _initialize_database(path, schema, *, lock=None):
-    with _cache_miss(path, lock=lock) as missing:
-        if missing:
-            # Close SQLite before publishing the file, including on Windows.
-            with _atomic_write(path) as tmp, closing(sqlite3.connect(tmp)) as db:
-                db.executescript(schema)
-                db.commit()
-
-
 def align_rows(ids, wanted):
     """Return exact integer row indices, allowing a subset in arbitrary order."""
     # A mixed int64/uint64 search can promote to float64 and lose low ID bits.
@@ -678,6 +657,55 @@ class ApiSource:
         self._archive_catalogs = set()
         self._ranges_via_api = set()
         self._particle_files = None
+        self._readme_pending = False
+
+    def _ensure_cache_readme(self, *, id_finder=False):
+        """Document a populated cache without changing read-only replay or user notes."""
+        if self.offline:
+            return
+        self._readme_pending = False
+        directory = self.root.parent.parent
+        path = directory / "README.md"
+        try:
+            if path.exists() or path.is_symlink():
+                return
+            text = cache_readme(directory, self.run, self.snap, self.local, id_finder=id_finder)
+            with temporary_path(path) as tmp:
+                tmp.write_text(text, encoding="utf-8")
+                # Publish only a complete file and never replace a concurrent writer.
+                try:
+                    os.link(tmp, path)
+                except OSError as exc:
+                    if exc.errno not in (errno.ENOTSUP, errno.ENOSYS, errno.EPERM):
+                        raise
+                    # Some removable and network filesystems don't support hard links.
+                    with path.open("x", encoding="utf-8") as output:
+                        output.write(text)
+        except OSError:
+            # Documentation is optional, including for existing read-only caches.
+            pass
+
+    @contextmanager
+    def _cache_miss(self, path, *, lock=None, check_access=None):
+        """Readers need no locks. A waiting writer must recheck after acquiring the lock."""
+        if path.is_file():
+            yield False
+            return
+        if check_access is not None:
+            check_access()  # An offline miss must leave no directories or lock files.
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with lock if lock is not None else _cache_lock(path):
+            yield not path.is_file()
+        if self._readme_pending:
+            self._ensure_cache_readme()
+
+    def _initialize_database(self, path, schema, *, lock=None):
+        with self._cache_miss(path, lock=lock) as missing:
+            if missing:
+                # Close SQLite before publishing the file, including on Windows.
+                with _atomic_write(path) as tmp, closing(sqlite3.connect(tmp)) as db:
+                    db.executescript(schema)
+                    db.commit()
 
     def _check_online(self, resource):
         if self.offline:
@@ -754,7 +782,7 @@ class ApiSource:
 
     def _json(self, directory, filename, endpoint, resource, validate):
         path = directory / filename
-        with _cache_miss(path, check_access=lambda: self._check_online(resource)) as missing:
+        with self._cache_miss(path, check_access=lambda: self._check_online(resource)) as missing:
             if missing:
                 value = self._fetch_json(endpoint, resource, validate)
                 write_json(path, value)
@@ -796,7 +824,7 @@ class ApiSource:
         if self.offline and not local:
             return
         path = self.root / "objects.sqlite3"
-        _initialize_database(path, """
+        self._initialize_database(path, """
             CREATE TABLE metadata (
                 kind TEXT, number INTEGER, name TEXT, value BLOB NOT NULL,
                 PRIMARY KEY (kind, number, name)
@@ -868,6 +896,11 @@ class ApiSource:
         # Older offline caches store the run cosmology in the snapshot header.
         if need_run and not {"HubbleParam", "Omega0", "OmegaLambda"} <= header.keys():
             self._check_online("simulation metadata")
+        if not self.offline:
+            # A complete local mirror can postpone the first cache write until a field is read.
+            self._readme_pending = not jobs and not self.root.is_dir()
+            if not self._readme_pending:
+                self._ensure_cache_readme()
         return header
 
     @contextmanager
@@ -888,12 +921,11 @@ class ApiSource:
         with self._block_database(path, writable=not (self.offline or particles or cache_only)) as result:
             yield result
 
-    @staticmethod
     @contextmanager
-    def _block_database(path, *, writable):
+    def _block_database(self, path, *, writable):
         lock = _cache_lock(path)
         if writable:
-            _initialize_database(path, """
+            self._initialize_database(path, """
                 CREATE TABLE file_info (id INTEGER PRIMARY KEY, size INTEGER, validator TEXT);
                 CREATE TABLE blocks (start INTEGER PRIMARY KEY, data BLOB NOT NULL);
             """, lock=lock)
@@ -937,6 +969,8 @@ class ApiSource:
             stream = _RangeFile(self, "../../files/" + filename, None, db, lock)
             with h5py.File(stream, "r") as file:
                 yield file
+        if chunk == 0 or self.local:
+            self._ensure_cache_readme(id_finder=True)
 
     @contextmanager
     def _raw_file(self, filename, local=None, *, progress=None, cache_only=False):
@@ -972,7 +1006,7 @@ class ApiSource:
         return [chunk, int(number - starts[chunk])]
 
     def _layout(self, path, read):
-        with _cache_miss(path) as missing:
+        with self._cache_miss(path) as missing:
             if missing:
                 write_json(path, read())
         return json.loads(path.read_text(encoding="utf8"))
@@ -992,7 +1026,7 @@ class ApiSource:
                 for start in range(0, count, step):
                     target[start:start+step] = column[start:start+step]
 
-        with _cache_miss(path, check_access=lambda: self._check_online(dataset)) as missing:
+        with self._cache_miss(path, check_access=lambda: self._check_online(dataset)) as missing:
             if missing:
                 with _atomic_write(path) as tmp:
                     if raw:

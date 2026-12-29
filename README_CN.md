@@ -39,6 +39,12 @@ print(sub.gas["mHI"].sum())
 snap = Snapshot("/data/TNG50-1/output", 99)
 ```
 
+## 复用 API 缓存
+
+`Snapshot.from_api` 和 `IDFinder.from_api` 默认共用 `~/.cache/AnastrisTNG/`。也可以传入 `cache_dir` 自定义位置，路径应指向包含各个模拟目录的缓存根目录。
+
+打开根目录下的 `README.md`，即可复制带有实际路径、模拟名称和快照号的离线读取示例。以 `offline=False` 使用缓存时，AnastrisTNG 会自动补齐缺少的说明文件，保留已有的同名文件。`offline=True` 时只能读取已缓存的数据和 `local_dir` 指定的本地镜像。
+
 ## 按 ID 查找粒子
 
 设置 `TNG_API_KEY`，将恒星粒子的 ID 作为 `star_ids` 传入。首次查询会顺序扫描快照分块，并将读取的 ID 列缓存在磁盘上。换一批 ID 不必重新下载这些列。离线查询如果缺少必需的数据，会报错而不是返回空结果。

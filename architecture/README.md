@@ -36,7 +36,8 @@ flowchart TD
 | TNGsnapshot | Basehalo, cached views, deferred catalogue cells, pynbody registration, gas and stellar derived quantities, cosmological clock | TNGunits, Anatools, _gravity, pytreegrav |
 | TNGmergertree | Branch traversal, merger selection and per-snapshot scales. Header memoization lasts one query | TNGsnapshot, TNGunits, illustris_python |
 | TNGtools | Profiles, Star_birth and IDFinder. Each scan owns its query. Multiprocessing workers keep a process-local ID vector | TNGsnapshot, TNGapi, TNGload, Anatools, _gravity, _progress, both bundled libraries |
-| TNGapi.ApiSource | Run, mirror identity, request policy, per-source field schema and catalogue caches, archive ranges, object and particle acquisition | TNGgroupcat, TNGload, TNGunits, TNGparticlecache, _progress, illustris_python |
+| TNGapi.ApiSource | Run, mirror identity, request policy, per-source field schema and catalogue caches, archive ranges, object and particle acquisition | TNGgroupcat, TNGload, TNGunits, TNGparticlecache, _cache_readme, _progress, illustris_python |
+| _cache_readme | Bilingual cache guide and offline example for the active reader | None |
 | TNGgroupcat | Local header validation, catalogue rows and columns, particle merge and cover | TNGload, TNGunits, illustris_python |
 | TNGload | Local lazy reads, original rows, SimSnap adaptation and integer-safe ID concatenation | TNGunits, illustris_python |
 | TNGparticlecache | Compressed SQLite row blocks, damage detection and uncovered intervals | None |
