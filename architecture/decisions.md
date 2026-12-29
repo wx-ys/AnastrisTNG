@@ -137,3 +137,7 @@ Keep the ordered HDF5 column per family for each alias. Only families with rows 
 Snapshot owns the merge lifecycle and delegates acquisition to the selected source. ApiSource coordinates retries, partial mirrors and offline fallbacks, with _RangeFile handling byte reads and ParticleRowCache handling row transactions. Keeping those operations behind their existing interfaces avoids passing credentials, recovery rules and active selection state through another public layer. Local file rows and remote object tokens still have different meanings. Revisit the split if another source requires a new acquisition contract.
 
 The notebook-facing exports remain explicit, including legacy aliases used for compatibility. Remove a name only after a deprecation decision. Neither bundled library was changed.
+
+## 035 — Document the shared cache at its root
+
+ApiSource knows when a cache becomes usable. A Snapshot may initially read everything from a mirror, while IDFinder can cache chunks without a snapshot header. Generate one README after the first successful online cache use, including a delayed write from a mirror. Leave offline replay and existing README files untouched. The renderer receives only the paths, run, snapshot number and reader choice, so credentials stay out of the example.
