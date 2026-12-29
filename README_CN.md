@@ -33,6 +33,19 @@ print(sub.gas["mHI"].sum())
 
 [查看完整 API 示例](examples/AnastrisTNG_api_usage.ipynb)。
 
+默认情况下，`load_particle` 先读取粒子数。首次访问 `sub.s["pos"]` 时，如果本地没有恒星坐标，才向 TNG 请求这一个字段。`Waiting for cutout headers` 表示还在等下载响应头。收到文件大小后才能计算百分比。结束时，`cutout headers` 和 `download` 分别记录等待响应头和接收正文的累计时间。Notebook 中的 `avg` 按整个读取过程计算，包含等待和缓存读写。
+
+如果标题还含有 `offsets via Range`，程序也在远程读取粒子偏移表。这一步可以和下载重叠，也可能更晚完成。偏移表和粒子行写入缓存后，重新打开同一缓存就能离线读取这些坐标。
+
+如果还要用恒星速度和质量，在 `load_particle` 前指定这三个字段，合并成一次请求，省去逐个字段等待响应的时间。只需要坐标时保留默认设置即可。
+
+```python
+snap.load_particle_para["star_fields"] = ["Coordinates", "Velocities", "Masses"]
+sub = snap.load_particle(10)
+sub.physical_units()
+pos, vel, mass = sub.s["pos"], sub.s["vel"], sub.s["mass"]
+```
+
 如果已有本地数据，只需换一行打开快照。
 
 ```python
