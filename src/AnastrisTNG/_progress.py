@@ -80,8 +80,12 @@ class _TextProgressBar(_SafeProgressBar):
         if self.unit == "B":
             total = self.format_sizeof(self.total, suffix="B") if self.total is not None else "?"
             amount = f"{self.format_sizeof(self.n, suffix='B')}/{total}"
+            if not self.n and self.total is None and status is None:
+                # The monitor refreshes once a second even before headers arrive.
+                # Indicate activity without implying a fraction of bytes received.
+                amount = "\u25d0\u25d3\u25d1\u25d2"[int(elapsed) % 4] if self._notebook else ""
             if self.n and elapsed > 0:
-                rate = self.format_sizeof(self.n / elapsed, suffix="B/s")
+                rate = "avg " + self.format_sizeof(self.n / elapsed, suffix="B/s")
         else:
             amount = f"{self.n}/{self.total} {self.unit}"
 

@@ -141,3 +141,7 @@ The notebook-facing exports remain explicit, including legacy aliases used for c
 ## 035 — Document the shared cache at its root
 
 ApiSource knows when a cache becomes usable. A Snapshot may initially read everything from a mirror, while IDFinder can cache chunks without a snapshot header. Generate one README after the first successful online cache use, including a delayed write from a mirror. Leave offline replay and existing README files untouched. The renderer receives only the paths, run, snapshot number and reader choice, so credentials stay out of the example.
+
+## 036 — Separate cutout response waits from body transfers
+
+ApiSource measures each cutout request through the final response headers, including redirects, and times the body copy separately. Sum attempts for that cutout only. Offset requests can overlap the cutout, so their waits must not enter either duration. Keep the existing selection-wide byte count and elapsed time. The shared notebook renderer shows activity while the size is unknown and labels the overall average. No extra request is needed to obtain a size.

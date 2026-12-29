@@ -1911,6 +1911,108 @@ class RemoteSnapshotTest(SnapshotFixture):
         self.assertNotIn("%", unknown)
         self.assertNotIn("\u2588", unknown)
 
+    def test_notebook_cutout_wait_and_download_are_timed_separately(self):
+        snap = self.remote(api_key="test")
+        sub = snap.load_particle(0)
+        sub.physical_units()
+        source = snap._source
+        source._particle_offsets("Subhalo", 0)
+        source.progress = "auto"
+        clock = [0.]
+        meters = []
+        create = source._progress
+        store = ParticleRowCache.store
+
+        def meter(*args, **kwargs):
+            meters.append(create(*args, **kwargs))
+            return meters[-1]
+
+        def serve(request, timeout):
+            clock[0] += 30
+            meters[0].refresh()
+            waiting = self.last_frame(display)
+            self.assertIn("Waiting for cutout headers", waiting)
+            self.assertNotIn("/?", waiting)
+            self.assertIn("30.00 s", waiting)
+            self.assertNotIn("%", waiting)
+            response = self.respond(request, timeout)
+
+            def read(size):
+                if not response.tell():
+                    clock[0] += 18
+                    meters[0].refresh()
+                    self.assertIn("Downloading cutout", self.last_frame(display))
+                    self.assertEqual(meters[0].total, len(response.getvalue()))
+                return response.read(size)
+
+            response.read1 = read
+            return response
+
+        def write(cache, *args, **kwargs):
+            clock[0] += 1
+            return store(cache, *args, **kwargs)
+
+        with patch("AnastrisTNG._progress._notebook_display") as display, \
+             patch("AnastrisTNG.TNGapi.time.monotonic", side_effect=lambda: clock[0]), \
+             patch.object(source, "_progress", side_effect=meter), patch.object(ParticleRowCache, "store", write), \
+             patch("AnastrisTNG.TNGapi.urlopen", side_effect=serve) as get:
+            self.assertEqual(sub.s["pos"].shape, (2, 3))
+        get.assert_called_once()
+        display.assert_called_once()
+        final = self.last_frame(display)
+        for expected in ("[Cutout]", "cutout headers 30.00 s", "download 18.00 s", "49.00 s", "avg ", "100%"):
+            self.assertIn(expected, final)
+
+    def test_cutout_refresh_after_forbidden_retains_wait_and_attempts(self):
+        source = self.remote(api_key="test")._source
+        counts = source.particle_counts("Subhalo", 0)
+        source._particle_offsets("Subhalo", 0)
+        source.progress = True
+        clock = [0.]
+
+        def serve(request, timeout):
+            if not request.get_header("Cache-control"):
+                clock[0] += 46
+                raise HTTPError("https://data-eu.tng-project.org/download?private", 403, "Forbidden", {}, None)
+            clock[0] += 50
+            raise HTTPError("https://data-eu.tng-project.org/download?private", 504, "Gateway Timeout", {}, None)
+
+        with patch("AnastrisTNG._progress._notebook_display") as display, \
+             patch("AnastrisTNG.TNGapi.time.monotonic", side_effect=lambda: clock[0]), \
+             patch("AnastrisTNG.TNGapi.urlopen", side_effect=serve) as get, \
+             self.assertRaisesRegex(RemoteDataError, "504"):
+            source.particles("Subhalo", 0, {"star": ["Coordinates"]}, counts=counts)
+        self.assertEqual(get.call_count, 2)
+        final = self.last_frame(display)
+        for expected in ("Failed", "refreshing link after HTTP 403", "cutout headers 96.00 s",
+                         "download 0.00 s", "2 attempts"):
+            self.assertIn(expected, final)
+        self.assertNotIn("private", str(display.mock_calls))
+
+    def test_parallel_offsets_do_not_hide_cutout_progress(self):
+        from AnastrisTNG.TNGapi import _ParticleProgress
+
+        source = self.remote(api_key="test")._source
+        source.progress = True
+        with patch("AnastrisTNG.TNGapi.open_progress"), ExitStack() as stack:
+            progress = _ParticleProgress(source, stack, "stars")
+            progress.mark_transport("Cutout")
+            with progress.waiting("subhalos/0", cutout=True, retry=None):
+                with progress.waiting("offsets", cutout=False, retry=None):
+                    self.assertIn("offset headers", progress.stage)
+                progress.phase("Reading offsets")
+                self.assertEqual(progress.stage, "Waiting for cutout headers")
+            with progress.downloading_cutout():
+                progress.reserve(200)
+                with progress.waiting("offsets", cutout=False, retry=None):
+                    self.assertIsNone(progress.bar.total)
+                    self.assertIn("Downloading cutout", progress.stage)
+                self.assertEqual(progress.bar.total, 200)
+                progress.phase("Reading offsets")
+                progress.reserve(10)
+                self.assertEqual(progress.bar.total, 210)
+                self.assertEqual(progress.stage, "Downloading cutout")
+
     def test_notebook_updates_one_text_output_and_retains_elapsed_time_and_partial_bytes(self):
         source = self.remote(api_key="test")._source
         source.progress = "auto"

@@ -33,6 +33,19 @@ print(sub.gas["mHI"].sum())
 
 [See the API usage notebook](examples/AnastrisTNG_api_usage.ipynb).
 
+By default, `load_particle` reads the particle counts first. Accessing `sub.s["pos"]` requests stellar coordinates alone if they are missing locally. During `Waiting for cutout headers`, the client has no file size to calculate a percentage. The final `cutout headers` and `download` times cover the waits for response headers and the body transfers across all attempts. The notebook's `avg` includes waiting and cache work.
+
+If the label also includes `offsets via Range`, the client is fetching particle offsets. This can overlap the download and may finish later. Once the offsets and particle rows are cached, you can reopen the same cache offline to read those coordinates.
+
+If you also need stellar velocities and masses, set the fields before `load_particle` to request them together and avoid waiting for three separate responses. Keep the defaults for positions alone.
+
+```python
+snap.load_particle_para["star_fields"] = ["Coordinates", "Velocities", "Masses"]
+sub = snap.load_particle(10)
+sub.physical_units()
+pos, vel, mass = sub.s["pos"], sub.s["vel"], sub.s["mass"]
+```
+
 For downloaded data, replace the line that opens the snapshot.
 
 ```python

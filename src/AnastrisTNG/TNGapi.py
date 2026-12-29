@@ -117,7 +117,10 @@ class _ParticleProgress:
         self.transports = set()
         self.expected = self.received = 0
         self.unknown_length = False
-        self.pending = 0
+        self.pending = {}
+        self._downloading = False
+        self.cutout_attempts = 0
+        self.header_seconds = self.download_seconds = 0.0
         self.stage = ""
         self._lock = RLock()
         self._bars = ExitStack()
@@ -134,12 +137,20 @@ class _ParticleProgress:
             if self.stage:
                 self.bar.set_postfix_str(self.stage)
 
-    def phase(self, stage):
+    def phase(self, stage=None):
         """Show slow cache work as well as transfers, keeping quick cache hits quiet."""
         if self.source.progress is False:
             return
         with self._lock:
-            if self._closed.is_set() or self.stage == stage:
+            # A cold read can fetch offsets and a cutout concurrently. Do not
+            # leave "Reading offsets" on screen after that short request ends.
+            if self.pending:
+                stage = "Waiting for " + " + ".join(self.pending.values())
+                if self._downloading:
+                    stage = "Downloading cutout | " + stage
+            elif self._downloading:
+                stage = "Downloading cutout"
+            if stage is None or self._closed.is_set() or self.stage == stage:
                 return
             self.stage = stage
             if self.bar is not None:
@@ -164,18 +175,42 @@ class _ParticleProgress:
             interval = 1.0
 
     @contextmanager
-    def waiting(self, resource):
+    def waiting(self, resource, *, cutout, retry):
+        label = "cutout headers" if cutout else "offset headers"
         with self._lock:
             self.start()
-            self.pending += 1
-            if self.bar is not None:
-                self.bar.total = None
-            self.phase(f"Waiting for {resource}")
+            if cutout:
+                self.cutout_attempts += 1
+            self.pending[resource] = f"{label} ({retry})" if retry else label
+            self.phase()
+        started = time.monotonic()
         try:
             yield
         finally:
+            elapsed = time.monotonic() - started
             with self._lock:
-                self.pending -= 1
+                if cutout:
+                    self.header_seconds += elapsed
+                del self.pending[resource]
+                self.phase()
+                if self._downloading and not self.pending:
+                    # Even if offsets fail, the cutout can continue by itself.
+                    self.reserve(0)
+
+    @contextmanager
+    def downloading_cutout(self):
+        with self._lock:
+            self._downloading = True
+            self.phase()
+        started = time.monotonic()
+        try:
+            yield
+        finally:
+            elapsed = time.monotonic() - started
+            with self._lock:
+                self.download_seconds += elapsed
+                self._downloading = False
+                self.phase()
 
     def reserve(self, size, *, refresh=True):
         if self.source.progress is False:
@@ -201,8 +236,11 @@ class _ParticleProgress:
             if self.bar is None or transport in self.transports:
                 return
             self.transports.add(transport)
-            label = "Cutout | offsets via Range" if len(self.transports) > 1 else transport
-            self.bar.set_description_str(f"[{label}] {self.description}")
+            self.bar.set_description_str(self._label())
+
+    def _label(self):
+        label = "Cutout | offsets via Range" if len(self.transports) > 1 else next(iter(self.transports))
+        return f"[{label}] {self.description}"
 
     def complete(self):
         with self._lock:
@@ -213,6 +251,11 @@ class _ParticleProgress:
     def _close(self, exc_type, exc, traceback):
         with self._lock:
             self._closed.set()
+            if self.bar is not None and self.cutout_attempts:
+                timing = f"cutout headers {self.header_seconds:.2f} s | download {self.download_seconds:.2f} s"
+                if self.cutout_attempts > 1:
+                    timing += f" | {self.cutout_attempts} attempts"
+                self.bar.set_description_str(f"{self._label()} | {timing}", refresh=False)
             self._bars.__exit__(exc_type, exc, traceback)
 
 
@@ -729,13 +772,15 @@ class ApiSource:
             target = None
         refreshed = False
         retries = 0
+        retry = None
+        cutout = suffix.partition("?")[0].endswith("/cutout.hdf5")
         wait_budget = 10.0
         started = time.monotonic()
         while True:
             body_started = False
             try:
                 request = Request(target, headers=headers or {}) if target else req
-                with progress.waiting(resource) if progress is not None else nullcontext():
+                with progress.waiting(resource, cutout=cutout, retry=retry) if progress is not None else nullcontext():
                     # The exact object catalogue is generated on demand. A healthy
                     # response can take over 30 seconds before its headers arrive.
                     response = urlopen(request, timeout=60 if catalog_fallback else 120)
@@ -756,6 +801,7 @@ class ApiSource:
                             self._ranges_via_api.add(suffix)
                         refreshed = True
                         target = None
+                        retry = "refreshing link after HTTP 403"
                         req.add_header("Cache-Control", "no-cache")
                         continue
                 # info.json has a targeted HDF5 fallback. A slow gateway need
@@ -770,6 +816,7 @@ class ApiSource:
                         and not (catalog_fallback and _catalog_fallback_error(exc))):
                     retries += 1
                     wait_budget -= delay
+                    retry = f"retry {retries}"
                     if progress is not None:
                         progress.phase(f"Retrying {resource} in {delay:g} s")
                     time.sleep(delay)
@@ -1827,11 +1874,10 @@ class ApiSource:
                 if progress is None:
                     bar.total = None if total is None else bar.n + total
                     bar.set_description_str(resource)
-                else:
-                    progress.phase("Downloading cutout")
                 # A retry starts a fresh body in the same unpublished temporary file.
-                with path.open("wb") as stream:
-                    _copy_response(response, stream.write, bar, total, f"Incomplete download for {resource}")
+                with progress.downloading_cutout() if progress is not None else nullcontext():
+                    with path.open("wb") as stream:
+                        _copy_response(response, stream.write, bar, total, f"Incomplete download for {resource}")
 
             self._open(endpoint, resource, read=save, progress=progress)
 
